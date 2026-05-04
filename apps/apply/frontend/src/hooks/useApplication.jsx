@@ -34,6 +34,11 @@ export function ApplicationProvider({ children }) {
   const [submittedApps, setSubmittedApps] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // Set when /applications/me returns 403 with code "wrong_track" — this
+  // user is enrolled in a different track (SIP) and shouldn't see the
+  // TIR wizard. Surfaced so the route can render the dedicated
+  // mismatch screen.
+  const [wrongTrack, setWrongTrack] = useState(false);
   const [savingState, setSavingState] = useState("idle");
   const [completion, setCompletion] = useState({
     completion_pct: 0,
@@ -53,12 +58,14 @@ export function ApplicationProvider({ children }) {
     if (!isAuthed) {
       setRow(null);
       setSubmittedApps([]);
+      setWrongTrack(false);
       setCompletion({ completion_pct: 0, missing_required_fields: [], current_section: null });
       return undefined;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setWrongTrack(false);
     async function load() {
       try {
         const [r, past] = await Promise.all([
@@ -74,7 +81,12 @@ export function ApplicationProvider({ children }) {
           current_section: r.current_section ?? null,
         });
       } catch (err) {
-        if (!cancelled) setError(err);
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 403 && err.code === "wrong_track") {
+          setWrongTrack(true);
+        } else {
+          setError(err);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -282,6 +294,7 @@ export function ApplicationProvider({ children }) {
     locked,
     completion,
     submittedApps,
+    wrongTrack,
     save,
     flushNow,
     submit,
