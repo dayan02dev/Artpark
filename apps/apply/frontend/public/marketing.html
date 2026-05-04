@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ARTPARK · Technology Innovator in Residence</title>
-<link rel="icon" type="image/png" href="/assets/favicon.png">
-<link rel="apple-touch-icon" href="/assets/favicon.png">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
@@ -30,6 +28,7 @@
   --paper: #ffffff;
   --paper-soft: #f6f6f8;
   --font-display: "Trebuchet MS", "Lucida Grande", Tahoma, sans-serif;
+  --font-serif: "Trebuchet MS", "Lucida Grande", Tahoma, sans-serif;
   --font-body: "Open Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "Open Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
@@ -66,13 +65,14 @@ body {
 .lockup .divider {
   width: 1px; height: 36px; background: var(--line-strong);
 }
-.nav-right { display: flex; align-items: center; gap: 18px; }
+.nav-right { display: flex; align-items: center; gap: 8px; }
 .nav-link {
-  font-family: var(--font-mono);
-  font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase;
+  font-family: var(--font-display);
+  font-size: 14px; font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--ink); text-decoration: none;
-  font-weight: 700;
-  padding: 8px 12px;
+  padding: 10px 14px;
 }
 .nav-link:hover { color: var(--artblue); }
 .btn {
@@ -89,6 +89,42 @@ body {
 .btn-primary { background: var(--artblue); color: #fff; }
 .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(50,19,182,0.25); }
 .btn-primary .arrow { transition: transform 200ms; }
+.nav-right .btn { padding: 9px 16px; font-size: 13px; gap: 6px; letter-spacing: 0.02em; border-radius: 999px; }
+.nav-right .btn .arrow { font-size: 13px; }
+.nav-right .nav-returning {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: var(--font-display);
+  text-decoration: none;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.6);
+  transition: border-color 150ms, background 150ms, color 150ms;
+}
+.nav-right .nav-returning .key-glyph {
+  width: 14px; height: 14px; flex: 0 0 auto;
+  color: var(--ink-soft);
+}
+.nav-right .nav-returning .nav-returning-label {
+  display: inline-flex; flex-direction: column; line-height: 1;
+}
+.nav-right .nav-returning .nav-returning-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ink-soft); margin-bottom: 3px;
+}
+.nav-right .nav-returning .nav-returning-cta {
+  font-size: 13px; font-weight: 600; color: var(--artblue);
+  letter-spacing: 0.01em;
+}
+.nav-right .nav-returning:hover {
+  border-color: var(--artblue);
+  background: rgba(50,19,182,0.06);
+}
+.nav-right .nav-returning:hover .key-glyph { color: var(--artblue); }
+@media (max-width: 720px) {
+  .nav-right .nav-returning { display: none; }
+}
 .btn-primary:hover .arrow { transform: translateX(4px); }
 .btn-ghost {
   background: transparent; color: var(--ink);
@@ -106,7 +142,7 @@ body {
 .hero { background: var(--paper); }
 .hero-photo-bg {
   position: absolute; inset: 0;
-  background-image: url('assets/hero-robotics.png');
+  background-image: url('/assets/hero-robotics.png');
   background-size: cover;
   background-position: center 40%;
   z-index: 0;
@@ -134,6 +170,7 @@ body {
 }
 .hero .eyebrow .dot { background: var(--artblue); }
 .hero h1 { color: var(--ink); }
+.hero .hero-lede { color: #000; }
 .hero h1 .hl { background: var(--artlight); color: var(--artblue); }
 .hero h1 .blue { color: var(--artblue); }
 .hero .hero-lede { color: var(--ink-soft); }
@@ -155,7 +192,7 @@ body {
 .hero-inner {
   max-width: 1280px; margin: 0 auto;
   padding: 140px 32px 140px;
-  display: grid; grid-template-columns: minmax(0, 1100px);
+  display: grid; grid-template-columns: minmax(0, 720px);
   min-height: 640px;
   align-items: center;
   position: relative; z-index: 1;
@@ -181,13 +218,15 @@ body {
 
 .hero h1 {
   font-family: var(--font-display);
-  font-size: clamp(44px, 6vw, 80px);
+  font-weight: 700;
+  font-size: clamp(52px, 6.8vw, 88px);
   line-height: 1.02;
   letter-spacing: -0.025em;
   font-weight: 700;
-  margin: 0 0 24px;
+  margin: 0 0 28px;
   color: var(--ink);
   text-wrap: balance;
+  max-width: 20ch;
 }
 .hero h1 .hl {
   background: var(--artlight);
@@ -198,10 +237,10 @@ body {
 .hero h1 .blue { color: var(--artblue); }
 
 .hero-lede {
-  font-size: 18px; line-height: 1.6;
-  color: var(--ink-soft);
-  max-width: 58ch;
-  margin: 0 0 40px;
+  font-size: 20px; line-height: 1.6;
+  color: #000;
+  max-width: 68ch;
+  margin: 0 0 48px;
   text-wrap: pretty;
 }
 
@@ -279,6 +318,7 @@ section.block {
 }
 .block-title {
   font-family: var(--font-display);
+  font-weight: 700;
   font-size: clamp(32px, 4vw, 52px);
   line-height: 1.05;
   letter-spacing: -0.02em;
@@ -519,7 +559,7 @@ details.faq .ans {
 }
 .footer-inner {
   max-width: 1280px; margin: 0 auto;
-  display: grid; grid-template-columns: 2fr 1fr 1fr;
+  display: grid; grid-template-columns: 1.6fr 1fr 1fr;
   gap: 48px;
 }
 .footer-brand img { height: 36px; margin-bottom: 16px; filter: brightness(0) invert(1); }
@@ -579,16 +619,23 @@ details.faq .ans {
 
 <header class="site-header">
   <div class="site-header-inner">
-    <a href="/" class="lockup" style="text-decoration: none; color: inherit;" title="Back to ARTPARK programs">
-      <img class="iisc" src="assets/iisc-logo-blue.png" alt="Indian Institute of Science">
-      <img src="assets/artpark-logo.png" alt="ARTPARK">
-    </a>
+    <div class="lockup">
+      <img class="iisc" src="/assets/iisc-logo-blue.png" alt="Indian Institute of Science">
+      <img src="/assets/artpark-logo.png" alt="ARTPARK">
+    </div>
     <nav class="nav-right">
-      <a href="#program" class="nav-link">Program</a>
-      <a href="#timeline" class="nav-link">Timeline</a>
-      <a href="#terms" class="nav-link">Terms</a>
-      <a href="#faq" class="nav-link">FAQ</a>
-      <a href="/apply" class="btn btn-primary">
+      <a href="/" class="nav-link">← Programs</a>
+      <a href="/apply/signin" class="nav-returning" title="Resume an existing application">
+        <svg class="key-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="5" cy="8" r="2.6"></circle>
+          <path d="M7.6 8 H14.5 M12.5 8 V10.2 M14.5 8 V10.6"></path>
+        </svg>
+        <span class="nav-returning-label">
+          <span class="nav-returning-eyebrow">Returning user</span>
+          <span class="nav-returning-cta">Sign in →</span>
+        </span>
+      </a>
+      <a href="/apply/signup?track=tir" class="btn btn-primary">
         <span>Apply now</span>
         <span class="arrow">→</span>
       </a>
@@ -605,10 +652,10 @@ details.faq .ans {
         From <span class="hl">laboratory-proven</span> research and innovation to <span class="blue">step-change products.</span>
       </h1>
       <p class="hero-lede">
-        The <strong>Technology Innovators in Residence</strong> supports exceptional technologists translating deep research in AI, robotics, autonomous systems, cyber-physical systems, and related technologies into ventures — with up to <strong>₹25 Lakhs</strong> in milestone-linked funding and a home in ARTPARK at IISc, Bangalore.
+        The <strong>Technology Innovators in Residence</strong> program at ARTPARK supports exceptional technologists translating deep research in AI, robotics, novel materials, sensors, and cyber-physical systems into commercial ventures — with up to <strong>₹1 Cr/yr</strong> in milestone-linked funding and a home at IISc Bangalore.
       </p>
       <div class="hero-ctas">
-        <a href="/apply" class="btn btn-primary">
+        <a href="/apply/signup?track=tir" class="btn btn-primary">
           <span>Apply now</span>
           <span class="arrow">→</span>
         </a>
@@ -625,7 +672,7 @@ details.faq .ans {
         </div>
         <div class="hero-deadline-item">
           <div class="label">Duration</div>
-          <div class="val">6 Months</div>
+          <div class="val">Up to 6 months</div>
         </div>
       </div>
     </div>
@@ -642,8 +689,8 @@ details.faq .ans {
     </div>
     <div class="stat">
       <div class="val">₹2 Cr</div>
-      <div class="label">annual funding ceiling</div>
-      <div class="sub">Milestone-linked, quarterly tranches across the 6-month residency.</div>
+      <div class="label">subsequent funding via SIP</div>
+      <div class="sub">Up to ₹2 Cr in follow-on investment through ARTPARK's Startup Incubation Program post-residency.</div>
     </div>
     <div class="stat">
       <div class="val">34</div>
@@ -853,7 +900,7 @@ details.faq .ans {
     </details>
     <details class="faq">
       <summary>How is the funding and equity structured?</summary>
-      <div class="ans">You begin with ₹25L for 6 months at 0% equity. Thereafter, ARTPARK allocates further tranches up to ₹1 Cr/yr ceiling — taking 1% equity per ₹50L allocated, plus 1% for ARTPARK space. The equity terms are valid over 12 months from kickoff. All disbursal is milestone-linked via quarterly reviews.</div>
+      <div class="ans">You begin with ₹25L for the 6-month residency at 0% equity. Post-residency, high-performing TIRs progress into ARTPARK's Startup Incubation Program (SIP) with up to ₹2 Cr in follow-on investment — equity terms are negotiated as part of the SIP round. All disbursal during TIR is milestone-linked.</div>
     </details>
     <details class="faq">
       <summary>Who owns the IP we create?</summary>
@@ -872,8 +919,8 @@ details.faq .ans {
       <div class="ans">Yes — strongly encouraged. Collaboration with academia, industrial research labs, government research labs, or industry partners is welcomed, especially where complementary IP accelerates the project.</div>
     </details>
     <details class="faq">
-      <summary>What happens after the 12 months?</summary>
-      <div class="ans">High-performing TIRs progress into ARTPARK's incubation program with follow-on equity investment pathways for the spin-out. In exceptional cases — high difficulty, high potential — the residency itself may be extended by up to one more year.</div>
+      <summary>What happens after the 6 months?</summary>
+      <div class="ans">High-performing TIRs progress into ARTPARK's Startup Incubation Program (SIP) with up to ₹2 Cr in follow-on investment for the spin-out. In exceptional cases — high difficulty, high potential — the residency itself may be extended.</div>
     </details>
     <details class="faq">
       <summary>How do I submit my application?</summary>
@@ -886,7 +933,7 @@ details.faq .ans {
   <div class="final-cta-inner">
     <h2>Ready to translate research into <em>reality</em>?</h2>
     <p>Applications for TIR 2026 close on 22 May, 5pm IST. Your CV auto-fills ~30% of the form — takes about 60–90 minutes.</p>
-    <a href="/apply" class="btn btn-light">
+    <a href="/apply/signup?track=tir" class="btn btn-light">
       <span>Start your application</span>
       <span class="arrow">→</span>
     </a>
@@ -896,26 +943,26 @@ details.faq .ans {
 <footer class="site-footer">
   <div class="footer-inner">
     <div class="footer-brand">
-      <img src="assets/artpark-logo.png" alt="ARTPARK">
+      <img src="/assets/artpark-logo.png" alt="ARTPARK">
       <p>ARTPARK (AI &amp; Robotics Technology Park) is a not-for-profit Section-8 company at the Indian Institute of Science, Bangalore, committed to building and deploying AI &amp; Robotics technologies for <strong>Society, Economy, and Sovereignty</strong>.</p>
     </div>
     <div class="footer-col">
       <h4>Programs</h4>
-      <a href="/tir">Translation Innovation Residency (TIR)</a>
+      <a href="/tir">Technology Innovator in Residence (TIR)</a>
       <a href="/sip">Startup Incubation Program (SIP)</a>
       <a href="/#compare">Compare</a>
-      <a href="#faq">FAQ</a>
+      <a href="/#faq">FAQ</a>
     </div>
     <div class="footer-col">
       <h4>Apply</h4>
-      <a href="/apply">Translation Innovation Residency (TIR) application</a>
-      <a href="/sip-waitlist">Startup Incubation Program (SIP) waitlist</a>
-      <a href="mailto:akshata@artpark.in">Contact</a>
+      <a href="/tir">Technology Innovator in Residence (TIR)</a>
+      <a href="/sip">Startup Incubation Program (SIP)</a>
+      <a href="https://www.artpark.in" target="_blank" rel="noopener">Contact</a>
     </div>
   </div>
   <div class="footer-bot">
     <span>© 2026 ARTPARK · AI &amp; Robotics Technology Park @ IISc</span>
-    <span>Programs · Beta · v0.1</span>
+    <span>TIR.2026 · v1.0</span>
   </div>
 </footer>
 
