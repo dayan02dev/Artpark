@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 
-from ..deps import get_current_user
+from ..deps import get_current_user, require_track
 from ..models.resume import (
     ApplyToApplicationResult,
     ResumeRecord,
@@ -43,7 +43,11 @@ _rl_apply = per_user_rate_limit("resume-apply", 10, 3600)           # 10/hour
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/resume", tags=["resume"])
+router = APIRouter(
+    prefix="/resume",
+    tags=["resume"],
+    dependencies=[Depends(require_track("tir"))],
+)
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 ALLOWED_MIME_TYPES = {
@@ -97,7 +101,7 @@ async def upload_resume(
     storage_path = f"{user_id}/{uuid.uuid4()}.{ext}"
     admin = get_admin_client()
     try:
-        admin.storage.from_("resumes").upload(
+        admin.storage.from_("tir-resumes").upload(
             path=storage_path,
             file=file_bytes,
             file_options={"content-type": mime},
@@ -111,7 +115,7 @@ async def upload_resume(
 
     try:
         insert = (
-            admin.table("resume_uploads")
+            admin.table("tir_resume_uploads")
             .insert(
                 {
                     "user_id": user_id,
@@ -167,7 +171,7 @@ async def _parse_inline(
     admin = get_admin_client()
 
     try:
-        admin.table("resume_uploads").update({"parse_status": "processing"}).eq(
+        admin.table("tir_resume_uploads").update({"parse_status": "processing"}).eq(
             "id", resume_id
         ).execute()
     except Exception as exc:
@@ -202,7 +206,7 @@ async def _parse_inline(
     # 400 from PostgREST and may be the reason this PATCH was hanging in
     # production (no exception surfaced because supabase-py swallowed it).
     try:
-        admin.table("resume_uploads").update(
+        admin.table("tir_resume_uploads").update(
             {"parsed_data": parsed, "parse_status": "completed"}
         ).eq("id", resume_id).execute()
         log.info("resume.stamp_completed ok", extra={"resume_id": resume_id})
@@ -215,7 +219,7 @@ async def _parse_inline(
 
 def _stamp_failed(resume_id: str, error: str) -> None:
     try:
-        get_admin_client().table("resume_uploads").update(
+        get_admin_client().table("tir_resume_uploads").update(
             {"parse_status": "failed", "parse_error": error[:1000]}
         ).eq("id", resume_id).execute()
     except Exception as exc:
@@ -232,7 +236,7 @@ async def get_my_latest_resume(current_user: dict = Depends(get_current_user)):
     try:
         res = (
             get_admin_client()
-            .table("resume_uploads")
+            .table("tir_resume_uploads")
             .select("*")
             .eq("user_id", user_id)
             .order("created_at", desc=True)
@@ -261,7 +265,7 @@ async def get_resume_by_id(
     try:
         res = (
             get_admin_client()
-            .table("resume_uploads")
+            .table("tir_resume_uploads")
             .select("*")
             .eq("id", resume_id)
             .limit(1)
@@ -307,7 +311,7 @@ async def apply_parsed_to_application(current_user: dict = Depends(get_current_u
     admin = get_admin_client()
 
     parsed_res = (
-        admin.table("resume_uploads")
+        admin.table("tir_resume_uploads")
         .select("parsed_data, parse_status")
         .eq("user_id", user_id)
         .eq("parse_status", "completed")
@@ -350,7 +354,7 @@ async def apply_parsed_to_application(current_user: dict = Depends(get_current_u
     # by created_at desc so we deterministically pick the newest
     # draft if there's ever more than one in flight.
     app_res = (
-        admin.table("applications")
+        admin.table("tir_applications")
         .select("*")
         .eq("user_id", user_id)
         .eq("status", "draft")
@@ -374,7 +378,7 @@ async def apply_parsed_to_application(current_user: dict = Depends(get_current_u
         if app_patch:
             # Update by row id so we can never accidentally mutate a
             # submitted row that shares this user_id.
-            admin.table("applications").update(app_patch).eq(
+            admin.table("tir_applications").update(app_patch).eq(
                 "id", app_row["id"]
             ).execute()
 
