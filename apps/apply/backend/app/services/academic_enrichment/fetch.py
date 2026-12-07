@@ -37,7 +37,7 @@ _ALLOWLIST_PATH = Path(__file__).resolve().parents[2] / "data" / "academic_profi
 _TIMEOUT = 8.0
 _MAX_BYTES = 2 * 1024 * 1024      # 2 MiB of HTML is already absurd for a bio page
 _MAX_TEXT_CHARS = 14_000          # what we hand the model
-_UA = "ARTPARK-OS/1.0 (+https://apply.artpark.info) academic-roster-enrichment"
+_UA = "ARTPARK-OS/1.0 (+https://apply.artpark.in) academic-roster-enrichment"
 
 
 class FetchError(RuntimeError):
