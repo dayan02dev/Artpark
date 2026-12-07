@@ -19,7 +19,7 @@ Parameters:
     Default: production
   FrontendOrigin:
     Type: String
-    Description: "Comma-separated list of allowed origins (e.g. https://apply.artpark.info)"
+    Description: "Comma-separated list of allowed origins; the first is used for email links (e.g. https://apply.artpark.in,https://apply.artpark.info)"
   SupabaseUrl:
     Type: String
   SupabaseAnonKey:
@@ -217,7 +217,8 @@ Resources:
         # API-Gateway code paths.
         AllowOrigins: !If
           - IsProduction
-          - - "https://apply.artpark.info"
+          - - "https://apply.artpark.in"
+            - "https://apply.artpark.info"
             - "https://ap-os-git-release-sip-launch-v1-artpark.vercel.app"
           - - "https://apply.artpark.info"
             - "https://ap-os-git-staging-artpark.vercel.app"

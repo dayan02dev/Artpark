@@ -673,7 +673,7 @@ def frontend_url(path: str) -> str:
     """Compose ``<primary frontend origin> + path`` for email-body links.
 
     `settings.frontend_origins` is a comma-parsed list — the first entry is
-    the user-facing origin (apply.artpark.info in prod, the Vercel preview
+    the user-facing origin (apply.artpark.in in prod, the Vercel preview
     URL in staging). Falls back to localhost so dev runs don't 500 when no
     env is configured.
 

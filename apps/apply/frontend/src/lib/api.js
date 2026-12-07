@@ -3,7 +3,7 @@
 //   apiCall(path, { method, body, headers, timeoutMs, signal })
 //
 // Behaviour:
-//   - Prepends VITE_API_BASE_URL (production builds fall back to api.artpark.info)
+//   - Prepends VITE_API_BASE_URL (production builds fall back to api.artpark.in)
 //   - Auto-attaches Authorization: Bearer <access_token> when a session exists
 //   - JSON bodies get stringified + Content-Type set
 //   - FormData bodies pass through (resume upload path)
@@ -28,7 +28,7 @@ const UPLOAD_TIMEOUT_MS = 60_000;
 
 function baseUrl() {
   const configured = import.meta.env.VITE_API_BASE_URL;
-  const raw = configured || (import.meta.env.PROD ? "https://api.artpark.info" : "");
+  const raw = configured || (import.meta.env.PROD ? "https://api.artpark.in" : "");
   return raw.replace(/\/+$/, "");
 }
 
