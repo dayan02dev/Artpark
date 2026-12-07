@@ -54,7 +54,7 @@ export function HiringManagerShell({
             className="flex items-center gap-2"
           >
             <img
-              src="https://images.squarespace-cdn.com/content/v1/656da8a33674465c6ee4de76/34780872-16e8-4322-ad17-3a1c84a0668a/ARTPARK+with+IISc+Logo+%281%29.png?format=500w"
+              src="/artpark-iisc-logo.webp"
               alt="ARTPARK"
               style={{ height: '32px' }}
             />

@@ -18,7 +18,7 @@ const CAREERS = 'Careers';
 const NAV_ITEMS = ['Careers'];
 
 const LOGO_SRC =
-  'https://images.squarespace-cdn.com/content/v1/656da8a33674465c6ee4de76/34780872-16e8-4322-ad17-3a1c84a0668a/ARTPARK+with+IISc+Logo+%281%29.png?format=500w';
+  '/artpark-iisc-logo.webp';
 
 export function Header(): JSX.Element {
   const [careersOpen, setCareersOpen] = useState(false);
