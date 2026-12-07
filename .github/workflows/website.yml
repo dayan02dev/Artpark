@@ -37,10 +37,13 @@ jobs:
 
       - run: npm ci
 
-      # Same as `npm test`, minus one test that rebuilds from commit 1e721c5 of the
-      # pre-monorepo website repo; that commit does not exist in this repo's history.
+      # `npm test` with two changes:
+      # - a glob instead of the `test/` directory argument, which Node 24 treats as a
+      #   module path ("Cannot find module .../test");
+      # - skips one test that rebuilds from commit 1e721c5 of the pre-monorepo website
+      #   repo; that commit does not exist in this repo's history.
       - name: Test
         run: >-
           node --test --test-concurrency=1
           --test-skip-pattern="with no upcoming events the Events page shows the empty message"
-          test/
+          'test/*.test.cjs'
