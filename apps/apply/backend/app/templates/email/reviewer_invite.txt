@@ -1,0 +1,14 @@
+{% extends "base.txt" %}
+{% block content %}You've been invited to review for ARTPARK.
+
+Hello {{ reviewer_name }}, the ARTPARK admin team has invited you to help review applications for the TIR and VIP programmes.
+
+{% if temp_password %}Sign in with these credentials:
+  Email: {{ login_email }}
+  Password: {{ temp_password }}
+{% else %}Sign in with your existing ARTPARK account ({{ login_email }}).
+{% endif %}
+Open your reviewer inbox: {{ inbox_url }}
+
+{% if temp_password %}For your security, please change this temporary password after your first sign-in.
+{% endif %}— The ARTPARK team{% endblock %}

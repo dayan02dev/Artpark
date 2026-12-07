@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}You're joining the ARTPARK TIR residency{% endblock %}
+{% block header_sublabel %}Technology Innovator in Residence · 2026{% endblock %}
+{% block content %}
+<div style="font-family:'Open Sans',Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:#8a86a0;margin-bottom:10px;">Selection decision</div>
+<div style="font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:700;font-size:22px;line-height:1.25;letter-spacing:-0.01em;color:#242424;margin:0 0 14px;">Congratulations, {{ applicant_name }} — you're in.</div>
+
+<p style="margin:0 0 14px;">Our jury has completed its review{% if venture %} of <strong>{{ venture }}</strong>{% endif %}, and we would like to invite you to join the ARTPARK <strong>Technology Innovator in Residence (TIR)</strong> residency.</p>
+
+<p style="margin:0 0 14px;">This was a competitive cycle with a deliberately high bar, and your application stood out on the things we weight most heavily — the quality of the problem, the depth of the technology, and the evidence that you can move it.</p>
+
+<h2 style="margin:24px 0 8px 0;font-size:15px;font-weight:700;color:#242424;">What the residency gives you</h2>
+<ul style="margin:0 0 14px 0;padding-left:20px;">
+  <li style="margin-bottom:8px;"><strong>A non-dilutive first cheque of {{ grant_display }}</strong>, disbursed in tranches against agreed stage gates.</li>
+  <li style="margin-bottom:8px;"><strong>A six-month residency</strong> at the ARTPARK campus, extendable by mutual agreement.</li>
+  <li style="margin-bottom:8px;"><strong>Access to IISc laboratory, sensor and manufacturing infrastructure</strong>, alongside our procurement team.</li>
+  <li style="margin-bottom:8px;"><strong>A pod of technical mentors</strong> who sign off at each stage gate as you draw successive tranches.</li>
+</ul>
+
+
+<p style="margin:24px 0 0;color:#5a5a66;">Welcome aboard,<br />— The ARTPARK team</p>
+{% endblock %}

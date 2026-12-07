@@ -1,0 +1,7 @@
+{% extends "base.txt" %}
+{% block content %}Congratulations, {{ applicant_name }} — you've advanced to the next round.
+
+Thank you for applying to the ARTPARK {{ program_label }} programme. Your application has advanced to the next stage of evaluation. Please keep an eye on your inbox — further updates will be communicated by email.
+
+With appreciation,
+— The ARTPARK team{% endblock %}

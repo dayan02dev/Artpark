@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.env.local
+.env.*.local
+.aws-sam/
+dist/
+build/
+.DS_Store
+.founder_check_cache/
+# Environment files - NEVER commit
+.env
+.env.*
+.env.local
+.env.prod
+.env.production
+.env.development
+# ...except example/template files, which are safe and should be tracked
+!.env.example
+!.env.*.example
+# Exception: commit the .env template files (no real keys)
+!scripts/import-prod-to-staging/.env.import.example
+
+# Confidential VIP memo v2 content — bundled into the Lambda at deploy time, never committed (repo is public)
+app/data/vip_memo_v2/*.json

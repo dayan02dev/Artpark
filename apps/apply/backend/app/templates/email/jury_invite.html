@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Invitation: Mentor our next-generation deep-tech startups (ARTPARK TIR Program){% endblock %}
+{# No purple band / topic header on this mail — logo row only. #}
+{% block header_band %}{% endblock %}
+{% block content %}
+<p style="margin:0 0 14px 0;">Hi {{ jury_name }},</p>
+
+<p style="margin:0 0 14px 0;">I hope you are doing well.</p>
+
+<p style="margin:0 0 14px 0;">We are gearing up to scale the impact of our Technology Innovator in Residence (TIR) Program, and I am reaching out to see if you would be interested in partnering with us as mentors to guide and shape the next cohort of breakthroughs.</p>
+
+<h2 style="margin:22px 0 8px 0;font-size:15px;font-weight:700;color:#242424;">What is the TIR Journey?</h2>
+
+<p style="margin:0 0 14px 0;">The core mission of the TIR program is to engage and enable startups to run rapid prototyping experiments to fast-track and identify true product-market fit. Over an initial six-month cycle, our goal is to quickly filter for and distill exceptional founders who demonstrate absolute product and technology excellence.</p>
+
+<p style="margin:0 0 14px 0;">This is a rolling, high-rigor journey. Startups that do not demonstrate the necessary intellectual and fundamental grit will exit the cohort, making room for new innovations every six months.</p>
+
+<h2 style="margin:22px 0 8px 0;font-size:15px;font-weight:700;color:#242424;">Mentorship Scope &amp; Commitment</h2>
+
+<p style="margin:0 0 14px 0;">To ensure this remains high-yield for the startups and entirely manageable for you, we have structured the commitment with a clear baseline and maximum flexibility:</p>
+
+<ul style="margin:0 0 14px 0;padding-left:20px;">
+  <li style="margin-bottom:8px;"><strong>Time Commitment:</strong> We would ideally like a baseline commitment of one day to guide a startup, though spending more time beyond that to help out is entirely optional and based on your availability.</li>
+  <li style="margin-bottom:8px;"><strong>No Overburdening:</strong> We will cap the allocation to a maximum of three startups per mentor.</li>
+  <li style="margin-bottom:8px;"><strong>Active Selection:</strong> You won't just be assigned random teams; you will be directly involved in the process of identifying and choosing the specific startups you commit to guiding.</li>
+</ul>
+
+<p style="margin:0 0 14px 0;">If you have a passion for de-risking deep-tech and want to play a foundational role in building these ventures from the ground up, we would love to have your expertise on board.</p>
+
+<p style="margin:0 0 18px 0;">Please let me know if you would be interested in exploring this partnership, and we can set up a brief time to discuss the upcoming selection process.</p>
+
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px 0;">
+  <tr>
+    <td bgcolor="#3213b7" style="border-radius:4px;background-color:#3213b7;">
+      <a href="{{ form_url }}" target="_blank" style="display:inline-block;padding:13px 28px;font-family:'Open Sans',Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:4px;">Share your interest</a>
+    </td>
+  </tr>
+</table>
+
+<p style="margin:0 0 18px 0;font-size:13px;color:#6f6f78;">If the button does not work, paste this link into your browser:<br/><a href="{{ form_url }}" style="color:#3213b7;word-break:break-all;">{{ form_url }}</a></p>
+
+<p style="margin:0 0 6px 0;">Best regards,<br/>{{ sender_name }}<br/>{{ sender_title }}</p>
+{% endblock %}

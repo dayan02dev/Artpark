@@ -1,0 +1,973 @@
+<!DOCTYPE html><html lang="en"><head>
+
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARTPARK · Venture Incubation Programme</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+
+<style>
+:root {
+  --artblue: #3213b7;
+  --artblue-deep: #1f0a8a;
+  --artlight: #aafcf0;
+  --artblack: #242424;
+  --artwhite: #efefef;
+  --accent-coral: #FF5A5F;
+  --accent-amber: #FFB703;
+  --accent-green: #2F6F62;
+  --accent-violet: #6B5CFF;
+  --accent-violet-deep: #4a3dd6;
+  --accent-violet-soft: #ece9ff;
+  /* Page accent — SIP runs in violet */
+  --accent: var(--accent-violet);
+  --accent-deep: var(--accent-violet-deep);
+  --accent-soft: var(--accent-violet-soft);
+  --ink: #242424;
+  --ink-soft: #4a4a52;
+  --ink-dim: #8a8a92;
+  --line: #e3e3e8;
+  --line-strong: #c8c8d0;
+  --paper: #ffffff;
+  --paper-soft: #f6f6f8;
+  --font-display: "Trebuchet MS", "Lucida Grande", Tahoma, sans-serif;
+  --font-serif: "Trebuchet MS", "Lucida Grande", Tahoma, sans-serif;
+  --font-body: "Open Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Open Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: var(--font-body);
+  color: var(--ink);
+  background: var(--paper);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ===== Header ===== */
+.site-header {
+  position: sticky; top: 0; z-index: 100;
+  background: rgba(255,255,255,0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+.site-header-inner {
+  max-width: 1280px; margin: 0 auto;
+  padding: 16px 32px;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 24px;
+}
+.lockup { display: flex; align-items: center; gap: 18px; }
+.lockup img { height: 40px; width: auto; display: block; }
+.lockup img.iisc { height: 56px; }
+.lockup .divider { width: 1px; height: 36px; background: var(--line-strong); }
+.nav-right { display: flex; align-items: center; gap: 8px; }
+.nav-link {
+  font-family: var(--font-display);
+  font-size: 14px; font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink); text-decoration: none;
+  padding: 10px 14px;
+}
+.nav-link:hover { color: var(--accent); }
+.btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 12px 22px;
+  font-family: var(--font-display);
+  font-weight: 600; font-size: 14px;
+  border: none; cursor: pointer;
+  text-decoration: none;
+  letter-spacing: 0.01em;
+  border-radius: 2px;
+  transition: transform 150ms, box-shadow 150ms, background 150ms;
+}
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(107,92,255,0.30); }
+.btn-primary .arrow { transition: transform 200ms; }
+/* VIP intake closed — disabled CTA state (mirrors TIR marketing) */
+.btn-disabled { background: #e6e6ea; color: #6b6b78; cursor: not-allowed; pointer-events: none; }
+.btn-disabled:hover { transform: none; box-shadow: none; }
+.cta-returning { display: inline-flex; align-items: center; gap: 6px; margin-left: 14px; font-size: 13px; color: var(--accent); text-decoration: none; font-weight: 600; }
+.cta-returning:hover { text-decoration: underline; }
+.nav-right .btn { padding: 9px 16px; font-size: 13px; gap: 6px; letter-spacing: 0.02em; border-radius: 999px; }
+.nav-right .btn .arrow { font-size: 13px; }
+.nav-right .nav-returning {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: var(--font-display);
+  text-decoration: none;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.6);
+  transition: border-color 150ms, background 150ms, color 150ms;
+}
+.nav-right .nav-returning .key-glyph {
+  width: 14px; height: 14px; flex: 0 0 auto;
+  color: var(--ink-soft);
+}
+.nav-right .nav-returning .nav-returning-label {
+  display: inline-flex; flex-direction: column; line-height: 1;
+}
+.nav-right .nav-returning .nav-returning-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ink-soft); margin-bottom: 3px;
+}
+.nav-right .nav-returning .nav-returning-cta {
+  font-size: 13px; font-weight: 600; color: var(--accent);
+  letter-spacing: 0.01em;
+}
+.nav-right .nav-returning:hover {
+  border-color: var(--accent);
+  background: rgba(107,92,255,0.08);
+}
+.nav-right .nav-returning:hover .key-glyph { color: var(--accent); }
+@media (max-width: 720px) {
+  .nav-right .nav-returning { display: none; }
+}
+.btn-primary:hover .arrow { transform: translateX(4px); }
+.btn-ghost {
+  background: transparent; color: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+.btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ===== Hero ===== */
+.hero {
+  position: relative; overflow: hidden;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.hero-photo-bg {
+  position: absolute; inset: 0;
+  background-image: url('/assets/hero-robotics.png');
+  background-size: cover;
+  background-position: center 40%;
+  z-index: 0;
+}
+.hero-photo-bg::after {
+  content: "";
+  position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg,
+      rgba(255, 255, 255, 0.78) 0%,
+      rgba(255, 255, 255, 0.66) 30%,
+      rgba(255, 255, 255, 0.28) 60%,
+      rgba(255, 255, 255, 0) 100%),
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0) 40%,
+      rgba(255, 255, 255, 0) 70%,
+      rgba(255, 255, 255, 0.15) 100%);
+}
+.hero .eyebrow {
+  color: var(--accent); border-color: var(--accent);
+  background: rgba(255,255,255,0.78);
+  backdrop-filter: blur(4px);
+}
+.hero .eyebrow .dot { background: var(--accent); }
+.hero h1 { color: var(--ink); }
+.hero .hero-lede { color: #000; }
+.hero h1 .hl { background: var(--accent-soft); color: var(--accent-deep); }
+.hero h1 .accent-color { color: var(--accent); }
+.hero .hero-lede { color: var(--ink-soft); }
+.hero .hero-lede strong { color: var(--ink); }
+.hero .btn-ghost {
+  color: var(--ink); border-color: var(--line-strong);
+  background: rgba(255,255,255,0.78);
+  backdrop-filter: blur(4px);
+}
+.hero .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+.hero .btn-primary { background: var(--accent); color: #fff; }
+.hero .btn-primary:hover { box-shadow: 0 8px 32px rgba(107,92,255,0.35); }
+.hero .hero-deadline { border-top-color: var(--line-strong); }
+.hero .hero-deadline-item .label { color: var(--ink-dim); }
+.hero .hero-deadline-item .val { color: var(--ink); }
+
+.hero-inner {
+  max-width: 1280px; margin: 0 auto;
+  padding: 140px 32px 140px;
+  display: grid; grid-template-columns: minmax(0, 720px);
+  min-height: 640px;
+  align-items: center;
+  position: relative; z-index: 1;
+}
+.hero-inner > * { position: relative; z-index: 1; }
+
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--accent);
+  padding: 6px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  margin-bottom: 28px;
+}
+.eyebrow .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.8s infinite;
+}
+@keyframes pulse { 0%,100% {opacity:1} 50% {opacity:0.3} }
+
+.hero h1 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(52px, 6.8vw, 88px);
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+  margin: 0 0 28px;
+  color: var(--ink);
+  text-wrap: balance;
+  max-width: 20ch;
+}
+.hero h1 .hl {
+  background: var(--accent-soft);
+  padding: 0 8px;
+  color: var(--accent-deep);
+  font-weight: 800;
+}
+.hero h1 .accent-color { color: var(--accent); }
+
+.hero-lede {
+  font-size: 20px; line-height: 1.6;
+  color: #000;
+  max-width: 68ch;
+  margin: 0 0 48px;
+  text-wrap: pretty;
+}
+
+.hero-ctas {
+  display: flex; gap: 16px; flex-wrap: wrap;
+  margin-bottom: 36px;
+}
+
+.hero-deadline {
+  display: flex; gap: 24px; flex-wrap: wrap;
+  padding-top: 24px;
+  border-top: 1px dashed var(--line-strong);
+}
+.hero-deadline-item .label {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--ink-dim);
+}
+.hero-deadline-item .val {
+  font-family: var(--font-display);
+  font-weight: 600; font-size: 20px;
+  color: var(--ink);
+  margin-top: 2px;
+}
+
+/* ===== Stats strip ===== */
+.stats {
+  background: var(--artblack);
+  color: #fff;
+}
+.stats-inner {
+  max-width: 1280px; margin: 0 auto;
+  padding: 48px 32px;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 32px;
+}
+.stat .val {
+  font-family: var(--font-display);
+  font-weight: 700; font-size: clamp(36px, 4vw, 56px);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: #cfc8ff;
+}
+.stat .label {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: rgba(255,255,255,0.6);
+  margin-top: 12px;
+}
+.stat .sub {
+  font-size: 14px; color: rgba(255,255,255,0.8);
+  margin-top: 6px;
+  max-width: 28ch;
+}
+
+/* ===== Section ===== */
+section.block {
+  padding: 96px 32px;
+  max-width: 1280px; margin: 0 auto;
+}
+.block-head {
+  display: grid; grid-template-columns: 280px 1fr;
+  gap: 48px;
+  margin-bottom: 56px;
+  align-items: baseline;
+}
+.block-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--accent);
+  padding-top: 6px;
+  border-top: 2px solid var(--accent);
+  display: inline-block;
+}
+.block-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(32px, 4vw, 52px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  margin: 0;
+  text-wrap: balance;
+}
+
+/* ===== What you get ===== */
+.get-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+.get-card {
+  background: var(--paper);
+  padding: 36px 32px;
+  display: flex; flex-direction: column;
+  gap: 16px;
+  position: relative;
+  transition: background 200ms;
+}
+.get-card:hover { background: var(--paper-soft); }
+.get-card-num {
+  font-family: var(--font-mono);
+  font-size: 12px; color: var(--accent);
+  letter-spacing: 0.1em;
+}
+.get-card-title {
+  font-family: var(--font-display);
+  font-size: 22px; font-weight: 700;
+  letter-spacing: -0.015em;
+  margin: 0;
+  color: var(--ink);
+}
+.get-card-body { color: var(--ink-soft); font-size: 15px; line-height: 1.6; margin: 0; }
+.get-card-icon {
+  width: 48px; height: 48px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  border-radius: 2px;
+}
+
+/* ===== Timeline ===== */
+.timeline-block { background: var(--paper-soft); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 96px 32px; }
+.timeline-inner { max-width: 1280px; margin: 0 auto; }
+.timeline {
+  display: grid; grid-template-columns: repeat(5, 1fr);
+  gap: 24px;
+  position: relative;
+  margin-top: 40px;
+}
+.timeline::before {
+  content: "";
+  position: absolute; left: 4%; right: 4%;
+  top: 24px; height: 1px;
+  background: var(--line-strong);
+  background-image: linear-gradient(to right, var(--line-strong) 50%, transparent 50%);
+  background-size: 8px 1px;
+}
+.tl-step { text-align: left; position: relative; }
+.tl-node {
+  width: 48px; height: 48px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--paper);
+  border: 2px solid var(--accent);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 600; font-size: 14px;
+  border-radius: 50%;
+  position: relative; z-index: 1;
+  margin-bottom: 18px;
+}
+.tl-step.active .tl-node { background: var(--accent); color: #fff; }
+.tl-date {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--accent);
+}
+.tl-title {
+  font-family: var(--font-display);
+  font-weight: 700; font-size: 17px;
+  letter-spacing: -0.01em;
+  margin: 4px 0 6px;
+}
+.tl-body { font-size: 14px; color: var(--ink-soft); margin: 0; }
+
+/* ===== Who should apply ===== */
+.who-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.who-card {
+  padding: 32px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.who-card.do { border-left: 4px solid var(--accent-green); }
+.who-card.dont { border-left: 4px solid var(--accent-coral); }
+.who-card h3 {
+  font-family: var(--font-display);
+  font-size: 20px; font-weight: 700;
+  margin: 0 0 8px;
+  display: flex; align-items: center; gap: 10px;
+}
+.who-card.do h3 { color: var(--accent-green); }
+.who-card.dont h3 { color: var(--accent-coral); }
+.who-card ul { margin: 16px 0 0; padding: 0; list-style: none; }
+.who-card li {
+  padding: 10px 0 10px 26px;
+  position: relative;
+  font-size: 15px;
+  border-bottom: 1px dashed var(--line);
+}
+.who-card li:last-child { border-bottom: none; }
+.who-card.do li::before {
+  content: "✓"; position: absolute; left: 0; top: 10px;
+  color: var(--accent-green); font-weight: 700;
+}
+.who-card.dont li::before {
+  content: "✕"; position: absolute; left: 0; top: 10px;
+  color: var(--accent-coral); font-weight: 700;
+}
+
+/* ===== Terms ===== */
+.terms-block { padding: 96px 32px; background: var(--paper); }
+.terms-inner { max-width: 1000px; margin: 0 auto; }
+.terms-list {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border: 1px solid var(--line);
+  margin-top: 32px;
+}
+.term-item {
+  padding: 24px 28px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.term-item:nth-child(2n) { border-right: none; }
+.term-item:nth-last-child(-n+2) { border-bottom: none; }
+.term-key {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--ink-dim);
+  margin-bottom: 6px;
+}
+.term-val {
+  font-family: var(--font-display);
+  font-weight: 600; font-size: 18px;
+  color: var(--ink);
+}
+.term-val.hl { color: var(--accent-deep); }
+
+.terms-fine {
+  margin-top: 32px;
+  font-size: 14px; color: var(--ink-soft);
+  padding: 20px 24px;
+  background: var(--paper-soft);
+  border-left: 3px solid var(--accent);
+}
+
+/* ===== FAQ ===== */
+.faq-block { padding: 96px 32px; background: var(--paper-soft); border-top: 1px solid var(--line); }
+.faq-inner { max-width: 900px; margin: 0 auto; }
+details.faq {
+  border-bottom: 1px solid var(--line-strong);
+  padding: 20px 0;
+}
+details.faq summary {
+  font-family: var(--font-display);
+  font-weight: 600; font-size: 18px;
+  cursor: pointer;
+  list-style: none;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px;
+  color: var(--ink);
+}
+details.faq summary::-webkit-details-marker { display: none; }
+details.faq summary::after {
+  content: "+"; font-family: var(--font-mono);
+  font-size: 20px; color: var(--accent);
+  transition: transform 200ms;
+}
+details.faq[open] summary::after { content: "−"; }
+details.faq .ans {
+  margin-top: 14px;
+  color: var(--ink-soft);
+  font-size: 15px; line-height: 1.65;
+  max-width: 70ch;
+}
+
+/* ===== Final CTA ===== */
+.final-cta {
+  background: var(--accent);
+  color: #fff;
+  padding: 96px 32px;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+.final-cta::before {
+  content: "";
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+.final-cta-inner { position: relative; z-index: 1; max-width: 800px; margin: 0 auto; }
+.final-cta h2 {
+  font-family: var(--font-display);
+  font-size: clamp(36px, 5vw, 64px);
+  font-weight: 700; letter-spacing: -0.025em; line-height: 1.05;
+  margin: 0 0 20px;
+  text-wrap: balance;
+}
+.final-cta h2 em {
+  font-style: normal;
+  background: #fff; color: var(--accent-deep);
+  padding: 0 10px;
+}
+.final-cta p { font-size: 18px; color: rgba(255,255,255,0.88); margin: 0 0 36px; }
+.btn-light {
+  background: #fff; color: var(--accent-deep);
+  font-size: 16px; padding: 16px 28px;
+}
+.btn-light:hover { background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
+
+/* ===== Footer ===== */
+.site-footer {
+  background: var(--artblack);
+  color: rgba(255,255,255,0.7);
+  padding: 48px 32px 32px;
+}
+.footer-inner {
+  max-width: 1280px; margin: 0 auto;
+  display: grid; grid-template-columns: 1.6fr 1fr 1fr;
+  gap: 48px;
+}
+.footer-brand img { height: 36px; margin-bottom: 16px; filter: brightness(0) invert(1); }
+.footer-brand p { font-size: 13px; max-width: 36ch; line-height: 1.6; }
+.footer-col h4 {
+  font-family: var(--font-mono);
+  font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: #fff;
+  margin: 0 0 16px;
+}
+.footer-col a {
+  display: block;
+  color: rgba(255,255,255,0.7);
+  text-decoration: none;
+  font-size: 14px;
+  padding: 4px 0;
+}
+.footer-col a:hover { color: #cfc8ff; }
+.footer-bot {
+  max-width: 1280px; margin: 40px auto 0;
+  padding-top: 24px;
+  border-top: 1px solid rgba(255,255,255,0.15);
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.05em;
+  color: rgba(255,255,255,0.5);
+}
+
+/* ===== Responsive ===== */
+@media (max-width: 960px) {
+  .hero-inner { padding: 80px 24px 80px; min-height: 560px; }
+  .stats-inner { grid-template-columns: repeat(2, 1fr); gap: 32px; padding: 40px 24px; }
+  .get-grid { grid-template-columns: 1fr; }
+  .block-head { grid-template-columns: 1fr; gap: 20px; margin-bottom: 36px; }
+  .timeline { grid-template-columns: repeat(2, 1fr); gap: 32px; }
+  .timeline::before { display: none; }
+  .who-grid { grid-template-columns: 1fr; }
+  .terms-list { grid-template-columns: 1fr; }
+  .term-item { border-right: none; }
+  .footer-inner { grid-template-columns: 1fr 1fr; gap: 32px; }
+  section.block, .timeline-block, .terms-block, .faq-block, .final-cta { padding: 56px 24px; }
+  .nav-right .nav-link:not(.cta) { display: none; }
+  .site-header-inner { padding: 12px 20px; }
+  .lockup img { height: 32px; }
+  .lockup img.iisc { height: 44px; }
+}
+@media (max-width: 560px) {
+  .stats-inner { grid-template-columns: 1fr; }
+  .footer-inner { grid-template-columns: 1fr; }
+  .lockup .divider { display: none; }
+  .lockup { gap: 10px; }
+}
+</style>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="site-header-inner">
+    <div class="lockup">
+      <img class="iisc" src="/assets/iisc-logo-blue.png" alt="Indian Institute of Science">
+      <img src="/assets/artpark-logo.png" alt="ARTPARK">
+    </div>
+    <nav class="nav-right">
+      <a href="/" class="nav-link">← Programs</a>
+      <a href="/apply/signin?track=sip" class="nav-returning" title="Resume an existing application">
+        <svg class="key-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="5" cy="8" r="2.6"></circle>
+          <path d="M7.6 8 H14.5 M12.5 8 V10.2 M14.5 8 V10.6"></path>
+        </svg>
+        <span class="nav-returning-label">
+          <span class="nav-returning-eyebrow">Returning user</span>
+          <span class="nav-returning-cta">Sign in →</span>
+        </span>
+      </a>
+      <span class="btn btn-primary btn-disabled" aria-disabled="true" title="VIP applications are closed">
+        <span>Applications closed</span>
+      </span>
+    </nav>
+  </div>
+</header>
+
+<section class="hero" id="hero">
+  <div class="hero-photo-bg"></div>
+  <div class="hero-inner">
+    <div>
+      <span class="eyebrow"><span class="dot"></span>VIP 2026 · Applications closed</span>
+      <h1>
+        Capital and conviction for <span class="hl">deep-tech startups</span> ready to <span class="accent-color">scale.</span>
+      </h1>
+      <p class="hero-lede">
+        The <strong>Venture Incubation Programme</strong> at ARTPARK invests in incorporated deep-tech startups in AI, robotics, novel materials, sensors, and cyber-physical systems — with up to <strong>₹2 Cr</strong> in direct equity investment, IISc-anchored infrastructure, and a path to follow-on capital.
+      </p>
+      <div class="hero-ctas">
+        <span class="btn btn-primary btn-disabled" aria-disabled="true" title="VIP applications are closed">
+          <span>Applications closed</span>
+        </span>
+        <a href="#program" class="btn btn-ghost">Learn more</a>
+        <a href="/apply/signin?track=sip" class="cta-returning" title="Resume or view an existing application">Already applied? Sign in →</a>
+      </div>
+      <div class="hero-deadline">
+        <div class="hero-deadline-item">
+          <div class="label">Applications</div>
+          <div class="val">Closed</div>
+        </div>
+        <div class="hero-deadline-item">
+          <div class="label">Cohort begins</div>
+          <div class="val">1 Aug 2026</div>
+        </div>
+        <div class="hero-deadline-item">
+          <div class="label">Program length</div>
+          <div class="val">12+ Months</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<section class="stats">
+  <div class="stats-inner">
+    <div class="stat">
+      <div class="val">₹2 Cr</div>
+      <div class="label">direct equity investment</div>
+      <div class="sub">Up to ₹2 Cr in seed-stage capital, sized to the round and your milestones.</div>
+    </div>
+    <div class="stat">
+      <div class="val">12+ mo</div>
+      <div class="label">incubation period</div>
+      <div class="sub">Structured support from term sheet through scale-up and follow-on rounds.</div>
+    </div>
+    <div class="stat">
+      <div class="val">34</div>
+      <div class="label">companies incubated</div>
+      <div class="sub">Since 2020 — cumulative valuation exceeding ₹1,300 Cr.</div>
+    </div>
+    <div class="stat">
+      <div class="val">TRL 4→7</div>
+      <div class="label">target trajectory</div>
+      <div class="sub">From ARTPARK-demonstrated to field-deployed with paying customers.</div>
+    </div>
+  </div>
+</section>
+
+<section id="program" class="block">
+  <div class="block-head">
+    <span class="block-eyebrow">What you get</span>
+    <h2 class="block-title">Capital, infrastructure, and a network built for <em style="color:var(--accent);font-style:normal">deep-tech scale-up</em>.</h2>
+  </div>
+  <div class="get-grid">
+    <div class="get-card">
+      <div class="get-card-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+      </div>
+      <div class="get-card-num">01 — Capital</div>
+      <h3 class="get-card-title">Up to ₹2 Cr direct investment</h3>
+      <p class="get-card-body">Seed-stage equity investment, sized to your round and structured around milestones. Standard term sheets; clear path to follow-on rounds via ARTPARK's investor network.</p>
+    </div>
+    <div class="get-card">
+      <div class="get-card-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="1"></rect><path d="M9 3v18M3 9h18"></path></svg>
+      </div>
+      <div class="get-card-num">02 — Infrastructure</div>
+      <h3 class="get-card-title">ARTPARK labs &amp; IISc access</h3>
+      <p class="get-card-body">Dedicated workspace at ARTPARK with access to robotics, AI, sensor, and manufacturing facilities. Co-location with IISc research groups and industry partners.</p>
+    </div>
+    <div class="get-card">
+      <div class="get-card-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"></circle><path d="M6 21v-2a4 4 0 014-4h4a4 4 0 014 4v2"></path></svg>
+      </div>
+      <div class="get-card-num">03 — Mentorship</div>
+      <h3 class="get-card-title">Operator + investor network</h3>
+      <p class="get-card-body">Ongoing engagement with founders-in-residence, sector operators, and ARTPARK's investor and customer network — focused on go-to-market, hiring, and commercial deployment.</p>
+    </div>
+    <div class="get-card">
+      <div class="get-card-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h18v18H3z"></path><path d="M3 9h18M9 21V9"></path></svg>
+      </div>
+      <div class="get-card-num">04 — Customer access</div>
+      <h3 class="get-card-title">Pilots &amp; deployment partners</h3>
+      <p class="get-card-body">Warm introductions to enterprise, government, and public-sector pilots in manufacturing, health, agriculture, mobility, and defense — sectors where ARTPARK has active deployment partnerships.</p>
+    </div>
+    <div class="get-card">
+      <div class="get-card-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12l10 5 10-5M2 7l10 5 10-5M2 17l10 5 10-5"></path></svg>
+      </div>
+      <div class="get-card-num">05 — Follow-on capital</div>
+      <h3 class="get-card-title">Series-A pathway</h3>
+      <p class="get-card-body">Structured introductions to ARTPARK's syndicate of deep-tech investors at the right stage. Demo-day showcase to a curated investor and customer audience.</p>
+    </div>
+    <div class="get-card">
+      <div class="get-card-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1118 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+      </div>
+      <div class="get-card-num">06 — Outcomes</div>
+      <h3 class="get-card-title">TRL 4 → TRL 7</h3>
+      <p class="get-card-body">From ARTPARK-demonstrated technology to field-deployed product with paying customers, scaled team, and the operational maturity to raise a Series A.</p>
+    </div>
+  </div>
+</section>
+
+<section id="timeline" class="timeline-block">
+  <div class="timeline-inner">
+    <div class="block-head">
+      <span class="block-eyebrow">Timeline</span>
+      <h2 class="block-title">From application to term sheet, in five clear steps.</h2>
+    </div>
+    <div class="timeline">
+      <div class="tl-step active">
+        <div class="tl-node">01</div>
+        <div class="tl-date">4 May — 21 June</div>
+        <h4 class="tl-title">Application window</h4>
+        <p class="tl-body">Submit application with deck, demo, and cap table. Closes 21 June 2026, 5pm IST.</p>
+      </div>
+      <div class="tl-step">
+        <div class="tl-node">02</div>
+        <div class="tl-date">15 Jul 2026</div>
+        <h4 class="tl-title">Shortlist &amp; first call</h4>
+        <p class="tl-body">Selected startups invited for an introductory call with the ARTPARK investment team.</p>
+      </div>
+      <div class="tl-step">
+        <div class="tl-node">03</div>
+        <div class="tl-date">Jun — Jul 2026</div>
+        <h4 class="tl-title">Diligence &amp; pitch</h4>
+        <p class="tl-body">Technical, commercial, and team diligence. Pitch to the VIP investment committee.</p>
+      </div>
+      <div class="tl-step">
+        <div class="tl-node">04</div>
+        <div class="tl-date">1 Aug 2026</div>
+        <h4 class="tl-title">Term sheet &amp; onboarding</h4>
+        <p class="tl-body">Term sheet issued to selected startups. Onboarding into ARTPARK facilities.</p>
+      </div>
+      <div class="tl-step">
+        <div class="tl-node">05</div>
+        <div class="tl-date">2027 — 2028</div>
+        <h4 class="tl-title">Scale &amp; demo day</h4>
+        <p class="tl-body">Quarterly milestones, pilot deployments, and demo day to follow-on investors.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <div class="block-head">
+    <span class="block-eyebrow">Who should apply</span>
+    <h2 class="block-title">Built for incorporated deep-tech startups with a working prototype.</h2>
+  </div>
+  <div class="who-grid">
+    <div class="who-card do">
+      <h3>We're looking for</h3>
+      <ul>
+        <li>Indian-registered private limited companies (DPIIT recognition preferred)</li>
+        <li>A working prototype at TRL 4 or above with demonstrated technical differentiation</li>
+        <li>Founding team of 2–4 with complementary technical, domain, and commercial skills</li>
+        <li>Deep-tech in AI, robotics, novel materials, sensors, mechatronics, or cyber-physical systems</li>
+        <li>Clear early signals of product-market fit — pilots, LOIs, design partners, or initial revenue</li>
+        <li>Applications to manufacturing, space, health, agriculture, mobility, or defense</li>
+        <li>Founders willing to operate primarily out of ARTPARK / IISc Bangalore for the cohort period</li>
+      </ul>
+    </div>
+    <div class="who-card dont">
+      <h3>Not a fit if</h3>
+      <ul>
+        <li>You haven't yet incorporated — apply to <a href="/tir" style="color:var(--artblue);text-decoration:underline">TIR</a> instead</li>
+        <li>Your technology is below TRL 4 (no working prototype yet)</li>
+        <li>Your innovation is incremental or primarily software-only (pure SaaS, consumer apps)</li>
+        <li>You've already raised a priced Series A or beyond</li>
+        <li>You can't commit to a primary presence at ARTPARK / IISc Bangalore for the program period</li>
+        <li>Your cap table is materially encumbered (ESOP-heavy, complex prior rounds, IP held externally)</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="terms" class="terms-block">
+  <div class="terms-inner">
+    <div class="block-head">
+      <span class="block-eyebrow">Terms in brief</span>
+      <h2 class="block-title">Clear terms, no surprises.</h2>
+    </div>
+    <div class="terms-list">
+      <div class="term-item">
+        <div class="term-key">Investment size</div>
+        <div class="term-val hl">Up to ₹2 Cr direct equity</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Equity range</div>
+        <div class="term-val hl">Negotiated per round, typical seed dilution</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Instrument</div>
+        <div class="term-val">CCPS or priced equity, on standard terms</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Disbursal</div>
+        <div class="term-val">Tranched against agreed milestones</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Program duration</div>
+        <div class="term-val">12+ months active incubation</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Team requirement</div>
+        <div class="term-val">2–4 founders, registered Indian entity</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">IP ownership</div>
+        <div class="term-val">Startup retains all IP; standard investor rights</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Space</div>
+        <div class="term-val">Dedicated workspace at ARTPARK (1% equity allocation)</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">Commitment</div>
+        <div class="term-val">Primary operations at ARTPARK / IISc Bangalore</div>
+      </div>
+      <div class="term-item">
+        <div class="term-key">TRL trajectory</div>
+        <div class="term-val">TRL 4 (demonstrated) → TRL 7 (deployed)</div>
+      </div>
+    </div>
+    <p class="terms-fine">
+      <strong>How the investment works:</strong> VIP makes a direct equity investment of up to ₹2 Cr at standard seed-stage terms. Indicative dilution is 1% per ₹50L of investment, plus 1% allocation for ARTPARK workspace and infrastructure access. Disbursal is tranched against agreed technical and commercial milestones. Detailed term sheets are issued only to startups that clear diligence and the investment committee.
+    </p>
+  </div>
+</section>
+
+<section id="faq" class="faq-block">
+  <div class="faq-inner">
+    <div class="block-head">
+      <span class="block-eyebrow">FAQ</span>
+      <h2 class="block-title">Common questions.</h2>
+    </div>
+
+    <details class="faq" open="">
+      <summary>What's the minimum stage I need to apply?</summary>
+      <div class="ans">VIP is for <strong>incorporated Indian startups</strong> with a working prototype at <strong>TRL 4 or above</strong>, a founding team of 2–4, and early signals of product-market fit (pilots, LOIs, design partners, or initial revenue). If you're pre-incorporation or your tech is below TRL 4, apply to <a href="/tir" style="color:var(--accent);text-decoration:underline">TIR</a> instead.</div>
+    </details>
+    <details class="faq">
+      <summary>How is the investment structured?</summary>
+      <div class="ans">VIP makes a direct equity investment of up to ₹2 Cr, typically through CCPS or priced equity on standard seed-stage terms. Indicative dilution is around 1% per ₹50L invested, plus a 1% allocation for ARTPARK workspace and infrastructure. Disbursal is tranched against milestones agreed at the time of the term sheet.</div>
+    </details>
+    <details class="faq">
+      <summary>Who owns the IP?</summary>
+      <div class="ans">Your startup retains all IP. ARTPARK takes standard investor rights — no transfer or licensing of IP to ARTPARK is required. If your prior IP came through TIR, the existing license arrangements continue unchanged.</div>
+    </details>
+    <details class="faq">
+      <summary>Do I have to be physically at ARTPARK?</summary>
+      <div class="ans">Yes — primary operations should be at ARTPARK / IISc Bangalore for the duration of the program. This is what unlocks lab access, customer introductions, and the day-to-day mentorship that makes incubation work. Limited remote arrangements for sales or field deployment are fine.</div>
+    </details>
+    <details class="faq">
+      <summary>What if we already have outside investors?</summary>
+      <div class="ans">That's fine, provided your cap table is clean and prior investors are aligned with ARTPARK joining the round. We'll need a current cap table, term sheet history, and consents during diligence. Materially encumbered cap tables (heavy ESOP, complex preferences, IP held externally) are usually a non-starter.</div>
+    </details>
+    <details class="faq">
+      <summary>Can I apply if I went through TIR?</summary>
+      <div class="ans">Yes — VIP is the natural next step for high-performing TIRs. The application process is lighter for graduating TIRs since ARTPARK already has the technical and team context, but the investment committee still makes an independent call on funding terms.</div>
+    </details>
+    <details class="faq">
+      <summary>How long does the diligence process take?</summary>
+      <div class="ans">For shortlisted startups: roughly 4–6 weeks from first call to investment-committee decision, including technical diligence, commercial review, founder reference calls, and the final pitch. We aim to give a clear yes/no within that window — drawn-out maybe's are not in anyone's interest.</div>
+    </details>
+    <details class="faq">
+      <summary>What sectors are in scope?</summary>
+      <div class="ans">AI, robotics, novel materials, sensors, mechatronics, manufacturing technology, and cyber-physical systems — applied to manufacturing, space, health, agriculture, mobility, defense, or other deep-tech-suited sectors. Pure SaaS, consumer apps, and fintech are out of scope.</div>
+    </details>
+    <details class="faq">
+      <summary>How do I submit my application?</summary>
+      <div class="ans">Only via the online form linked on this page. No email, social-media, or third-party submissions. Applications must be complete at submission — including pitch deck, demo video or link, current cap table, and team profiles.</div>
+    </details>
+  </div>
+</section>
+
+<section class="final-cta">
+  <div class="final-cta-inner">
+    <h2>Ready to take your prototype to <em>production</em>?</h2>
+    <p>Applications for VIP 2026 are now closed. If you already submitted, you can sign in to view or edit your application during the edit window.</p>
+    <a href="/apply/signin?track=sip" class="btn btn-light">
+      <span>Sign in</span>
+      <span class="arrow">→</span>
+    </a>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <img src="/assets/artpark-logo.png" alt="ARTPARK">
+      <p>ARTPARK (AI &amp; Robotics Technology Park) is a not-for-profit Section-8 company at the Indian Institute of Science, Bangalore, committed to building and deploying AI &amp; Robotics technologies for <strong>Society, Economy, and Sovereignty</strong>.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Programs</h4>
+      <a href="/tir">Technology Innovator in Residence (TIR)</a>
+      <a href="/sip">Venture Incubation Programme (VIP)</a>
+      <a href="/#compare">Compare</a>
+      <a href="/#faq">FAQ</a>
+    </div>
+    <div class="footer-col">
+      <h4>Apply</h4>
+      <a href="/tir">Technology Innovator in Residence (TIR)</a>
+      <a href="/sip">Venture Incubation Programme (VIP)</a>
+      <a href="https://www.artpark.in" target="_blank" rel="noopener">Contact</a>
+    </div>
+  </div>
+  <div class="footer-bot">
+    <span>© 2026 ARTPARK · AI &amp; Robotics Technology Park @ IISc</span>
+    <span>VIP.2026 · v1.0</span>
+  </div>
+</footer>
+
+</body></html>

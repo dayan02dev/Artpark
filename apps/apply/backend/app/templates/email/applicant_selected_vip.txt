@@ -1,0 +1,26 @@
+ARTPARK — VENTURE INNOVATION PROGRAMME · 2026
+SELECTION DECISION
+
+Congratulations, {{ applicant_name }} — you're in.
+
+Our jury has completed its review{% if venture %} of {{ venture }}{% endif %}, and we would
+like to invite you to join the ARTPARK Venture Innovation Programme (VIP).
+
+This was a competitive cycle with a deliberately high bar, and your
+application stood out on the things we weight most heavily — the quality of
+the problem, the depth of the technology, and the evidence that you can move
+it.
+
+WHAT THE PROGRAMME GIVES YOU
+
+  * Access to IISc laboratory, sensor and manufacturing infrastructure,
+    alongside our procurement team.
+  * A structured readiness assessment against the ARTPARK Innovation
+    Readiness framework, verified with you rather than self-reported.
+
+Details of the programme terms will follow with your programme agreement.
+
+Welcome aboard,
+— The ARTPARK team
+
+ARTPARK at IISc · Bengaluru · artpark.in
