@@ -6,7 +6,7 @@
 import type { Role } from '@artpark/shared-types';
 import type { View } from '../navigation.js';
 import { Layout } from '../components/layout/Layout.js';
-import { careersUrl, CAREERS_BASE_URL } from '../lib/apiClient.js';
+import { careersUrl, CAREERS_HOST } from '../lib/apiClient.js';
 import { I_Check, I_Globe, I_Sparkles, I_Eye } from '../ui/index.js';
 
 interface PublishSuccessProps {
@@ -18,8 +18,6 @@ interface PublishSuccessProps {
 export function PublishSuccess({ role, onNav, onPreview }: PublishSuccessProps) {
   // The live role is served on the careers site keyed by role id (server returns `/roles/<id>`).
   const publicUrl = careersUrl(`/roles/${role.id}`);
-  // The careers host without the scheme, for the compact label (e.g. "www.artparkcareers.in").
-  const careersHost = CAREERS_BASE_URL.replace(/^https?:\/\//i, '');
 
   return (
     <Layout
@@ -83,7 +81,7 @@ export function PublishSuccess({ role, onNav, onPreview }: PublishSuccessProps) 
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-[13px] font-semibold" style={{ color: 'var(--text)' }}>
-                  {careersHost}
+                  {CAREERS_HOST}
                 </div>
                 <a
                   href={publicUrl}

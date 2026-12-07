@@ -25,6 +25,10 @@ export function createApp({ db }: AppDeps): Express {
   // Shared handles for middleware/services (the audit writer reads this).
   app.locals.db = db;
 
+  // Production runs behind one nginx hop: trust its X-Forwarded-For so `req.ip` (rate-limit keys)
+  // is the real client, not nginx. Without the header (dev, supertest) `req.ip` is the socket peer.
+  app.set('trust proxy', 1);
+
   // CORS FIRST — the SPAs run on :5173/:5174 and call the API on :4000 cross-origin. Without an
   // Access-Control-Allow-Origin header (and preflight handling) browsers block those requests while
   // curl and supertest — which send no Origin — still succeed. The allowlist comes from

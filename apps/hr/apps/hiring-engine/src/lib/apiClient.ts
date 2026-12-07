@@ -19,9 +19,11 @@ export const API_BASE_URL: string =
  * those into a full, shareable link against this origin. Override via `VITE_CAREERS_BASE_URL`.
  */
 export const CAREERS_BASE_URL: string = (
-  (import.meta.env?.['VITE_CAREERS_BASE_URL'] as string | undefined) ??
-  'https://www.artparkcareers.in'
+  (import.meta.env?.['VITE_CAREERS_BASE_URL'] as string | undefined) ?? 'https://careers.artpark.in'
 ).replace(/\/+$/, '');
+
+/** The careers host without the scheme, for compact labels (e.g. "careers.artpark.in"). */
+export const CAREERS_HOST: string = CAREERS_BASE_URL.replace(/^https?:\/\//i, '');
 
 /** Turn a relative public path (e.g. `/roles/<id>`) into a full careers-site URL. */
 export function careersUrl(path: string): string {

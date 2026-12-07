@@ -25,6 +25,7 @@ import {
   workModeLabel,
   jobTypeLabel,
 } from '../ui/index.js';
+import { CAREERS_HOST } from '../lib/apiClient.js';
 
 interface PublishRoleProps {
   role: Role;
@@ -133,7 +134,7 @@ export function PublishRole({ role, onNav, onPublished }: PublishRoleProps) {
               icon={I_Globe}
               iconColor="var(--art-blue)"
               title="ARTPARK Careers site"
-              subtitle="www.artparkcareers.in — primary destination, always on"
+              subtitle={`${CAREERS_HOST} — primary destination, always on`}
               hint="Goes live immediately"
               enabled
               locked
