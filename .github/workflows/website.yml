@@ -1,0 +1,46 @@
+name: website
+
+on:
+  pull_request:
+    paths:
+      - apps/website/**
+      - .github/workflows/website.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/website/**
+      - .github/workflows/website.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/website
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Vercel builds the site on Node 24.x (apps/website/docs/BACKLOG.md).
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/website/package-lock.json
+
+      - run: npm ci
+
+      # Same as `npm test`, minus one test that rebuilds from commit 1e721c5 of the
+      # pre-monorepo website repo; that commit does not exist in this repo's history.
+      - name: Test
+        run: >-
+          node --test --test-concurrency=1
+          --test-skip-pattern="with no upcoming events the Events page shows the empty message"
+          test/

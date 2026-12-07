@@ -1,0 +1,11 @@
+title = "Artpark monorepo gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Known false positives: test fixture credentials and a saved public LinkedIn page"
+paths = [
+  '''^apps/website/test/auth\.test\.cjs$''',
+  '''^apps/website/src/data/linkedin-public\.html$''',
+]
