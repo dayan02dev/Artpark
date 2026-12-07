@@ -14,6 +14,7 @@ import {
   jobTypeLabel,
   experienceLabel,
 } from '../ui/index.js';
+import { CAREERS_HOST } from '../lib/apiClient.js';
 
 interface PublicRolePreviewModalProps {
   role: Role;
@@ -50,7 +51,7 @@ export function PublicRolePreviewModal({ role, onClose }: PublicRolePreviewModal
           <div className="flex items-center gap-2">
             <I_Globe size={16} style={{ color: 'var(--art-blue)' }} />
             <h2 className="font-display text-[15px]" style={{ color: 'var(--art-black)' }}>
-              Public page · www.artparkcareers.in
+              Public page · {CAREERS_HOST}
             </h2>
           </div>
           <div className="flex items-center gap-3">
@@ -116,7 +117,7 @@ export function PublicRolePreviewModal({ role, onClose }: PublicRolePreviewModal
             Apply with your profile →
           </button>
           <p className="text-[11.5px] mt-3" style={{ color: 'var(--text-soft)' }}>
-            This is exactly how candidates see the role on www.artparkcareers.in.
+            This is exactly how candidates see the role on {CAREERS_HOST}.
           </p>
         </div>
       </div>

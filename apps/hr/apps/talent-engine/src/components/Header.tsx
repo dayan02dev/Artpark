@@ -6,7 +6,7 @@ import { HIRING_URL } from '../lib/apiClient';
 
 /* Ported from the v8 prototype Header (ARTPARK_Talent_Engine_Demo_v8.html, lines 537–622). The v8
    nav is presentational — only "Careers" (→ Browse), "Create your profile" (→ Sign in), the logo,
-   and "My applications" are live. This app is the standalone careers site (artparkcareers.in), so the
+   and "My applications" are live. This app is the standalone careers site (careers.artpark.in), so the
    corporate marketing links (About, Startups, Programs, Facilities, Partnerships, News, Stories, Contact)
    that live on artpark.in are NOT shown here — the header is the logo + the Careers dropdown only.
    "Careers" is a real disclosure button (aria-haspopup/expanded/controls, Escape + focusout to close,

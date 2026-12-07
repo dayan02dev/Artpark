@@ -5,8 +5,6 @@
  *
  * KNOWN LIMITATIONS — all deferred to task 4.A.1 (which replaces the store):
  *   • The `hits` Map is never evicted, so a key-rotating attacker grows it unbounded (memory DoS).
- *   • IP keying relies on `req.ip`; behind a proxy this needs `app.set('trust proxy', …)` or every
- *     client collapses into one bucket. Not set in v1 (dev runs direct).
  *   • Per-IP only. A distributed attacker can mint fresh OTP codes for one victim email from many
  *     IPs; 4.A.1 should add a per-email global budget independent of IP.
  */

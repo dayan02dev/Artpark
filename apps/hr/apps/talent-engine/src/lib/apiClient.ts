@@ -14,10 +14,10 @@ const baseUrl = import.meta.env['VITE_API_BASE_URL'] as string | undefined;
 
 /**
  * The TIR / HR hiring portal (a separate app). The careers header links to it ("TIR Login"). Defaults
- * to the clean careers subdomain; override via VITE_HIRING_URL.
+ * to the hiring subdomain; override via VITE_HIRING_URL.
  */
 export const HIRING_URL: string = (
-  (import.meta.env['VITE_HIRING_URL'] as string | undefined) ?? 'https://hiring.artparkcareers.in'
+  (import.meta.env['VITE_HIRING_URL'] as string | undefined) ?? 'https://hiring.artpark.in'
 ).replace(/\/+$/, '');
 
 export const api: ApiClient = createClient({
