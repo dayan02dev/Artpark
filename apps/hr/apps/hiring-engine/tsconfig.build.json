@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Build-time typecheck only (Vite does the actual bundling). Exclude tests so `vite build`
+    // isn't blocked by test-only deps; tests are typechecked by the root `test`/`typecheck` pass.
+    "types": ["vite/client"]
+  },
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**", "src/mocks/**"]
+}

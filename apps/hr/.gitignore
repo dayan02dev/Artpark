@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Test / coverage
+coverage/
+.vitest/
+
+# ESLint cache — local incremental-lint artifact, never committed
+.eslintcache
+
+# Databases (SQLite + WAL sidecars) — seeded locally, never committed
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local object storage for candidate project uploads (PRE.6) — runtime data, never committed
+server/storage/
+storage/
+
+# Imported applicant PII — the RAW Google-Form exports (CSV, zipped CSV, filled-response PDFs, résumés,
+# spreadsheets) contain real people's names, emails, phones, employers and salary. DEFAULT-DENY the whole
+# folder so a new export format can't slip in the way `*.csv.zip` and the filled-response PDF once did.
+# Allow ONLY an explanatory README (never data). See docs/RUNBOOK.md for the encrypted off-repo path.
+docs/imports/*
+!docs/imports/README.md
+
+# Environment — .env.example IS committed, real .env files are not
+.env
+.env.local
+.env.*.local
+
+# Editor / OS
+.DS_Store
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.vercel
+*.db.bak*
+*.bak-pc-*

@@ -1,0 +1,61 @@
+import type { PublicRole } from '@artpark/shared-types';
+
+/** TEST-ONLY fixture — contract-valid PublicRole rows the component tests render against. */
+export const TEST_PUBLIC_ROLES: PublicRole[] = [
+  {
+    id: 'rol_cv_intern_dl',
+    title: 'Computer Vision Intern (Deep Learning)',
+    team: 'Healthcare AI',
+    location: 'Bangalore',
+    workMode: 'on_site',
+    jobType: 'internship',
+    experience: 'student_0_1',
+    jobFamily: 'Software, AI & Computational Engineering',
+    subFamily: 'Machine Learning & Embedded Intelligence Engineering',
+    postedAt: '2026-07-01T09:00:00.000Z',
+    jd: {
+      summary: 'Train and deploy deep learning models on real clinical datasets.',
+      about: 'Build deep learning models for medical imaging on real clinical datasets.',
+      doing: ['Train and fine-tune deep learning models for medical imaging tasks.'],
+      looking: ['Strong Python; comfortable with PyTorch.'],
+      nice: ['Prior exposure to medical imaging data (DICOM, NIfTI).'],
+    },
+  },
+  {
+    id: 'rol_robotics_swe',
+    title: 'Robotics Software Engineer',
+    team: 'Advanced Robotics',
+    location: 'Bangalore',
+    workMode: 'hybrid',
+    jobType: 'full_time',
+    experience: '3_6',
+    jobFamily: 'Systems, Hardware & Advanced Engineering',
+    subFamily: 'Robotics Engineering',
+    postedAt: '2026-07-08T09:00:00.000Z',
+    jd: {
+      summary: 'Build the autonomy stack for field robots — perception, planning, and control.',
+      about: 'Own parts of the autonomy stack from perception through motion planning.',
+      doing: ['Develop and test perception, localisation, and planning modules on ROS 2.'],
+      looking: ['3–6 years building production robotics or autonomy software.'],
+      nice: ['Experience with SLAM, sensor fusion, or motion planning libraries.'],
+    },
+  },
+  {
+    id: 'rol_product_designer',
+    title: 'Product Designer',
+    location: 'Bangalore',
+    workMode: 'remote_india',
+    jobType: 'full_time',
+    experience: '2_4',
+    jobFamily: 'Design, Human Factors & User Experience',
+    subFamily: 'Product & Visual Design',
+    postedAt: '2026-07-11T09:00:00.000Z',
+    jd: {
+      summary: 'Own the end-to-end design of tools that put AI & robotics into operators’ hands.',
+      about: 'Design the interfaces our researchers, clinicians, and field operators use.',
+      doing: ['Own product design end to end: research, flows, hi-fi UI, and hand-off.'],
+      looking: ['2–4 years designing digital products in a technical domain.'],
+      nice: [],
+    },
+  },
+];

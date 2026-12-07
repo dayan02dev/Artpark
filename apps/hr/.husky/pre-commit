@@ -1,0 +1,10 @@
+# 0) Hard stop: never let applicant PII (docs/imports/) into a commit. Cheap; runs first.
+node scripts/check-no-pii-staged.mjs
+
+# 1) Lint + format the STAGED files (fast, auto-fixes in place).
+npx lint-staged
+
+# 2) Full-project typecheck. lint-staged only sees staged files in isolation, so a cross-file type
+#    error (a change that breaks a consumer in an unstaged file, as a temp script once did) slips past
+#    it. `tsc --noEmit` across every workspace is the only thing that catches that. ~12s — worth it.
+npm run typecheck

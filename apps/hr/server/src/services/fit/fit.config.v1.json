@@ -1,0 +1,55 @@
+{
+  "version": "fit-v1",
+  "matchedThreshold": 70,
+  "dimensions": [
+    {
+      "dimension": "job_family",
+      "max": 20,
+      "notes": "Primary signal. +20 when the role's jobFamily is one of the candidate's jobFamilies."
+    },
+    {
+      "dimension": "sub_family",
+      "max": 10,
+      "notes": "Precise fit. +10 when the role's subFamily is one of the candidate's subFamilies. v8 only awards this when the job_family also matched."
+    },
+    {
+      "dimension": "track",
+      "max": 10,
+      "notes": "+10 when the candidate is open to the ARTPARK track ('artpark' in tracks)."
+    },
+    {
+      "dimension": "work_mode",
+      "max": 10,
+      "notes": "+10 when the role's workMode is one of the candidate's acceptable workModes."
+    },
+    {
+      "dimension": "experience",
+      "max": 10,
+      "notes": "Role band vs candidate years (v8 computeMatch): student/0-1 role → cand≤2:10, ≤4:5, else:0; 2-4 & 3-6 role → 2-7 yrs:10, else:5; 4-7 & 5-9 role → ≥4 yrs:10, else:3; 7+ role (fallback) → 7."
+    },
+    {
+      "dimension": "salary",
+      "max": 15,
+      "notes": "expectedCtc vs role band: in-band or below→15, ≤+15%→10, ≤+30%→5, beyond→0, unknown (no band or no expectedCtc)→8. Boundaries inclusive."
+    },
+    {
+      "dimension": "culture",
+      "max": 15,
+      "notes": "round(cultureFit/100 × 15). Defaults to 8 when cultureFit is absent. (CS2.4: the wizard no longer collects the org-matrix that fed cultureFit, so new wizard candidates get a NEUTRAL cultureFit of 55 → ~8/15. Seeded candidates keep hard-coded values. Culture DIFFERENTIATION for new candidates is reduced until a replacement signal lands (v1.1). scoring_version unchanged — the scorer's culture rule is identical; only the cultureFit input for new profiles changed.)"
+    },
+    {
+      "dimension": "notice",
+      "max": 5,
+      "notes": "immediate→5, '30'→4, everything longer (60/90/unemployed/student)→3."
+    },
+    {
+      "dimension": "location",
+      "max": 5,
+      "notes": "city contains 'Bangalore' and not 'open to'→5, contains 'Bangalore' (open to relocate)→4, else→2."
+    }
+  ],
+  "statusNudge": {
+    "notes": "searchStatus 'exploring' applies a −5 nudge to the total before the 0–100 clamp; 'active'/'open' AND a MISSING searchStatus apply 0. (CS2.3: the wizard no longer asks — a missing value is treated exactly like 'active'/'open', so no scoring_version bump.)",
+    "exploring": -5
+  }
+}

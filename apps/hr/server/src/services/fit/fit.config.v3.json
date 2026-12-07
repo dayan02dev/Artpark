@@ -1,0 +1,73 @@
+{
+  "version": "fit-v3",
+  "matchedThreshold": 74,
+  "deterministicMax": 55,
+  "dimensions": [
+    {
+      "dimension": "skills",
+      "max": 18,
+      "kind": "deterministic",
+      "notes": "Required-weighted fuzzy match. Candidate skills[] + skills mentioned in workHistory descriptions vs role requiredSkills[] + niceToHaveSkills[]. Fuzzy = case-insensitive + alias-normalized (see ALIAS table in fit.service.v3.ts). Required skills fill up to REQUIRED_MAX of the 18 (concave coverage curve); nice-to-have fill the remainder. If the role has NO required AND NO nice-to-have skills, award a NEUTRAL score (don't punish a role that hasn't set skills yet)."
+    },
+    {
+      "dimension": "experience",
+      "max": 9,
+      "kind": "deterministic",
+      "notes": "SMOOTH curve of candidate years vs the role band (not v1's step buckets). Candidate level->years reuses v1 experienceYears(); role ExperienceBand->[min,max] years. Full marks inside the band; linear decay outside — 1 point lost per year of gap on either side (under- or over-qualified), floored at 0."
+    },
+    {
+      "dimension": "salary",
+      "max": 7,
+      "kind": "deterministic",
+      "notes": "In-band (or below band.min) -> full. LINEAR taper from full at band.max down to 0 at band.max*1.30 (+30% = 0, beyond = 0). Unknown expectedCtc or no band -> neutral (~60% of max)."
+    },
+    {
+      "dimension": "practical_fit",
+      "max": 7,
+      "kind": "deterministic",
+      "notes": "Renamed from 'logistics' (scoring finalization). Practical availability & work setup: work mode (candidate workModes includes role workMode) + location (Bangalore / open-to-relocate / else) + notice period (immediate / 30d / longer). Sub-points scaled to the 7-pt max: mode 3, location 2, notice 2."
+    },
+    {
+      "dimension": "environment_background",
+      "max": 6,
+      "kind": "deterministic",
+      "notes": "NEW (scoring finalization) — the DETERMINISTIC half of the culture-as-evidence dimension (the AI half is culture_environment). Has the candidate worked in ecosystem environments? Reads the profile's environments[] + ecosystemExposure[] (the direct Google-Form answers), with a fallback to affiliation + a conservative workHistory keyword scan. TIER-A ecosystems (deep-tech / research / incubator / venture builder / technology park / university / innovation hub / R&D) -> 4; TIER-B only (generic startup / corporate innovation / consulting) -> 2; +2 CORROBORATION bonus when the signal appears in BOTH the direct form answer AND the work-history/affiliation evidence; capped at 6. ABSENT data (no environments, affiliation none, no keyword hit) -> NEUTRAL 3/6 (missing data is not evidence of a corporate-only background — mirrors salary/skills unknown->neutral). General, not role-specific: Tier-A > Tier-B is a property of the dimension (ARTPARK is a deep-tech research park), never an if-role hack."
+    },
+    {
+      "dimension": "family_tags",
+      "max": 5,
+      "kind": "deterministic",
+      "notes": "Mis-ticks forgiven. Candidate's DECLARED jobFamilies OR families INFERRED from work history (deriveJobFamilies over categories + keyword scan of workHistory titles/descriptions) matching the role jobFamily -> 5. Sub-family-only match (right sub-family, family missed) -> 3 partial. None -> 0. Forgiven = declared miss but inferred hit still earns. Kept at 5 (not dropped to 3): this is the only 'right job family' gate, and it matters most when the pool is noisy (many adjacent-but-wrong-family applicants)."
+    },
+    {
+      "dimension": "profile_signal",
+      "max": 3,
+      "kind": "deterministic",
+      "notes": "DETERMINISTIC (no LLM). parsed resume present (resumeUploaded===true OR workHistory.length>0), projects attached (projectLinks/projectFiles), tagline present — summed and scaled to the 3-pt max. Completeness hygiene only — shaved from 5 to 3 to fund culture without touching the family gate."
+    },
+    {
+      "dimension": "work_relevance",
+      "max": 18,
+      "kind": "ai_pending",
+      "notes": "AI dimension — how directly the candidate's work history matches the role's domain/responsibilities/skills, scored from quoted evidence. Emitted here as a pending placeholder (earned 0) so the /100 structure is visible; filled by the AI-evidence layer."
+    },
+    {
+      "dimension": "project_impact",
+      "max": 13,
+      "kind": "ai_pending",
+      "notes": "AI dimension — quality, scope, and demonstrated impact of the candidate's projects (described in work history OR linked/filed), scored from quoted evidence. Emitted as a pending placeholder (earned 0). Deliberately NOT overloaded with the 'created & owned' founding signal — that lives in culture_environment, kept orthogonal."
+    },
+    {
+      "dimension": "culture_environment",
+      "max": 9,
+      "kind": "ai_pending",
+      "notes": "NEW (scoring finalization) — the AI half of the culture-as-evidence dimension. Evidence that the candidate CREATED NEW INITIATIVES AND OWNED THEM end-to-end: founded/launched/built-from-zero and drove programs/teams/functions (especially culture, people, org-building, ecosystem development). Rewards initiation + ownership, NOT participation (running an existing program scores mid, not top). Quoted, score-only-from-evidence, like every AI dim. Emitted as a pending placeholder (earned 0). Together with environment_background (6 deterministic) this makes culture 15 points total — the same weight as the self-reported culture dimension removed earlier, but earned from EVIDENCE (worked in startup/incubator/research; created and owned initiatives) rather than a self-reported preference."
+    },
+    {
+      "dimension": "education_relevance",
+      "max": 5,
+      "kind": "ai_pending",
+      "notes": "AI dimension — how well the candidate's education supports the role, scored from quoted evidence; a strong work/project record can outweigh a weak/mismatched degree. Emitted as a pending placeholder (earned 0)."
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Browser/bundler overrides — the shared base targets NodeNext for server + packages.
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client", "@testing-library/jest-dom"],
+    "noEmit": true,
+    // The app is bundled by Vite, not `tsc -b`; declaration/composite are only needed for the
+    // build-info project (tsconfig.build.json) that participates in the root `tsc -b` typecheck.
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false
+  },
+  // Tool configs (vite/vitest/tailwind/postcss) are run by their own toolchains, not `tsc`, and a
+  // duplicated `vite` install makes their Plugin types clash under strict mode — so we typecheck
+  // app SOURCE only. `tsc -b tsconfig.build.json` (in `npm run build`) does the same. The tool
+  // configs are covered by the sibling tsconfig.node.json, which ESLint's project service discovers
+  // on its own (no `references` — that would force composite/emit and break the `-p` typecheck).
+  "include": ["src"]
+}

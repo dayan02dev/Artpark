@@ -1,0 +1,92 @@
+/**
+ * Hiring Engine global styles.
+ *
+ * The ARTPARK OS design system (brand tokens + the v8 component classes: .btn, .badge, .eyebrow,
+ * .font-display, .shadow-modal, form-field focus, .line-clamp-*, scrollbar, …) comes from
+ * @artpark/ui — imported ONCE here. Do NOT redefine those classes locally; @artpark/ui is the
+ * single source (ported verbatim from v8).
+ *
+ * Below are ONLY the Hiring-Engine-specific bits @artpark/ui does not (yet) ship — flagged for
+ * promotion to packages/ui: the toggle switch, the sidebar active-item rail, and the publish pulse.
+ */
+@import '@artpark/ui/styles.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Gap: toggle switch (used by PublishRole ChannelRow) — promote to @artpark/ui ── */
+.toggle {
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: #d4d4d4;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.2s;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.toggle::after {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  transition: left 0.2s;
+}
+.toggle.on {
+  background: var(--art-blue);
+}
+.toggle.on::after {
+  left: 18px;
+}
+
+/* ── Gap: sidebar active-item rail (used by Sidebar) — promote to @artpark/ui ── */
+.sidebar-item.active {
+  background: rgba(50, 19, 183, 0.04);
+  color: var(--art-blue);
+  font-weight: 600;
+}
+.sidebar-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  background: var(--art-blue);
+  border-radius: 0 3px 3px 0;
+}
+
+/* ── Gap: FIT match bar (used by ApplicationCard + CandidateModal) — promote to @artpark/ui ──
+   The thin progress bar behind a FIT score / dimension. Verbatim from the v8 `.match-bar` rule
+   (height 6px, purple-tinted track, rounded). The fill colour is set inline per dimension. */
+.match-bar {
+  height: 6px;
+  background: var(--bg-tint);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.match-bar > div {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+/* ── Gap: publish pulse animation (used by PublishRole) — promote to @artpark/ui ── */
+@keyframes pulse-bg {
+  0%,
+  100% {
+    background: var(--art-blue);
+  }
+  50% {
+    background: var(--art-blue-deep);
+  }
+}
+.publishing {
+  animation: pulse-bg 1.2s ease-in-out infinite;
+}

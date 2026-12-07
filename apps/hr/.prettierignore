@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+**/*.html
+package-lock.json
+docs/prototypes
+
+# Auto-generated from docs/openapi.yaml (openapi-typescript) — never hand-edit or reformat.
+**/src/generated/**
+
+# Project spec/kit docs — committed as-is with the kit; not ours to reformat.
+CLAUDE.md
+MASTER_PLAN.md
+CHECKPOINTS.md
+START_HERE.md
+docs/prompts
+.claude/agents

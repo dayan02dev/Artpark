@@ -1,0 +1,3772 @@
+openapi: 3.1.0
+info:
+  title: ARTPARK Talent & Hiring Engine API
+  version: 1.23.0
+  license:
+    name: UNLICENSED
+    url: https://artpark.in
+  description: |
+    THE CONTRACT for the ARTPARK Talent & Hiring Engine (v1). Every session builds against
+    this file; only Session A edits it. v1 scope is two active personas — **candidate**
+    (public Talent Engine) and **hr** (internal Hiring Engine). The v8 prototypes in
+    `docs/prototypes/` are the UI spec; wire shapes here match them.
+
+    ## Conventions
+    - Base path: `/api/v1`. All examples/paths below are relative to it.
+    - **Error envelope** (every non-2xx): `{ "error": { "code": "SNAKE_CASE", "message": "…" } }`.
+    - **Enums are canonical lowercase code values** (e.g. `on_site`, not the v8 display string
+      "On-site"). The v8 display strings are a UI label layer, mapped client-side.
+    - **Auth:** `bearerAuth` (JWT) on every operation except those with `security: []`
+      (public live-role reads + health). The JWT carries the persona claim; RBAC (the CAN map)
+      is enforced **server-side** — the UI mirrors permissions, it never replaces them.
+    - **Audit:** every state-changing operation writes an `audit_log` row
+      (actor, persona, action, entity, payload). Noted per-operation as `x-audit: true`.
+
+    ## v1 invariants reflected in this contract
+    - One application per candidate per role → `409 CONFLICT` (`ALREADY_APPLIED`).
+    - Applications snapshot `profile_snapshot`, `fit_breakdown`, `scoring_version` at create time.
+    - FIT scores rank but never auto-reject; the full breakdown is always returned to HR.
+    - `hide_from` is enforced server-side on every candidate read (pool, search, suggested).
+    - Candidates can only read their own profile (`/candidates/me`); never another candidate.
+
+    ## v1.1 (deferred, present as stubs so they are additive later)
+    Interviews, offers, and social syndication are shaped but marked `x-status: v1.1-stub` and
+    return `501 NOT_IMPLEMENTED` in v1. Reserved enum states (`submitted`, `approved` on roles;
+    `requested`/`interviewing`/`feedback_pending`/`salary`/`offer` on pipeline; the
+    `hiring_manager`/`interviewer`/`marketing` personas) exist now so enabling them is additive.
+
+    ## Changelog
+    - **1.11.0** — Candidate CONTEXT flags. Additive: new `CandidateFlag` schema + optional `Application.flags[]`.
+      Evidence-backed context for HR (salary/mode/location/experience mismatches, tenure/notice cautions,
+      data-quality notes) in three tiers (blocker/caution/context). Flags NEVER affect the FIT score. blocker
+      flags demote in suggested-match ordering only; applications stay in pure score order.
+    - **1.10.0** — Suggested-matches now uses the ACTIVE fit-v3 scorer (was a v1/v3 hybrid bug: v1 scorer
+      gated by the v3 threshold). Additive: `SuggestedMatch` gains an optional `scoringStatus` so the UI
+      can render provisional (deterministic-only, AI pending) rows honestly and reserve the Matched chip
+      for `complete` rows. No breaking change; `scoringStatus` is optional.
+    - **1.9.0** — FIT v3 rebalance: culture re-added as EVIDENCE + `practical_fit` rename (scoring
+      finalization). Additive. `FitDimension.dimension` enum gains `practical_fit` (renamed from
+      `logistics`, which is retained for historical stored breakdowns), `environment_background`
+      (deterministic), and `culture_environment` (AI). `CandidateProfile` gains `environments[]` +
+      `ecosystemExposure[]` (the applicant-form environment answers; FIT v3 `environment_background`
+      input). New v3 split (100): deterministic 55 (skills 18 · experience 9 · salary 7 · practical_fit 7
+      · environment_background 6 · family_tags 5 · profile_signal 3) + AI 45 (work_relevance 18 ·
+      project_impact 13 · culture_environment 9 · education_relevance 5). Culture is 15 pts total (9 AI +
+      6 deterministic) — the weight of the old self-reported culture dimension, now earned from evidence.
+    - **1.8.0** — Hiring Manager persona + rerouted authoring flow (change-set CS3). **(part 1 —
+      persona)** ENABLES `hiring_manager`: it drafts + submits JDs to finance, holds NO package/publish/
+      candidate access. The role-authoring flow moves to **HM → Finance → HR**: HM authors and submits;
+      finance approves/returns the PACKAGE ONLY (finance's JD editor + the `PATCH /roles/{id}/review`
+      endpoint are REMOVED, along with the now-orphaned `edit_role_package` capability; the finance-scoped
+      `GET /roles/{id}/review` read STAYS); on approval HR may freely edit the JD/requirements (never the
+      package) and publish. The re-approval guard NARROWS to the compensation package only — a JD/field
+      edit no longer triggers re-approval; only a salary-band change does. Capability model refined
+      (create_role / view_roles / edit_role / submit_role split out; submit_role moves HR→HM; publish
+      stays HR; edit_role_package retired). **(part
+      2 — candidate apply)** REMOVES the anonymous name+email quick-apply (`POST /applications/quick`);
+      applying now always uses the signed-in candidate's live profile (authenticated `createApplication`,
+      real FIT). Additive at the persona/enum level; the quick-apply removal + finance-JD-endpoint removal
+      are documented breaking-removals of interim/misplaced surfaces. Details land across the CS3 tasks.
+    - **1.7.1** — finance review-screen access fix. The finance review screen needed the role detail,
+      but `GET /roles/{id}` is HR-only (`post_role`) so finance got `403`. Adds a finance-SCOPED
+      `GET /roles/{id}/review` (`review_role`) returning the role + its full round history in one call,
+      readable ONLY for a role that has entered the approval flow (≥1 round; never-submitted → `404`) —
+      finance never gets the general HR role read or the whole role catalogue. Adds
+      `PATCH /roles/{id}/review` (`edit_role_package`) so finance can correct ONLY the JD text of a role
+      awaiting its decision (never material fields) — **removed in 1.8.0/CS3.6** (finance no longer edits
+      the JD; HR owns JD edits post-approval). New `RoleReview` schema. Additive; no breaking change.
+    - **1.7.0** — finance-approval workstream. **(part 1 — persona)** Adds `finance` to the `Persona`
+      enum as an ENABLED v1 staff persona (distinct from the v1.1-reserved `hiring_manager`/
+      `interviewer`/`marketing`). Finance reviews job-posting requisitions — view submitted roles, edit
+      the JD + compensation package, approve or return with comments — and is scoped server-side by the
+      CAN map to have NO candidate/application/pipeline access. Finance authenticates through the
+      existing `POST /auth/hr/login` staff endpoint (persona resolved from the user record; endpoint
+      name retained for compatibility). **(part 2 — approval lifecycle)** ACTIVATES the previously
+      reserved `submitted`/`approved` role states as the finance requisition flow:
+      `draft → submitted → approved → live`, with `changes_requested` returning a role to `draft`. New
+      endpoints `POST /roles/{id}/submit` (HR proposes a package + opens a round), `POST
+      /roles/{id}/approval` (finance approves/returns a round), `GET /roles/{id}/approvals` (round
+      history), `GET /roles/approvals/queue` (finance dashboard). New schemas `RoleApprovalRound`,
+      `RoleApprovalSummary`, `ApprovalQueue`/`ApprovalQueueItem`, `RoleSubmitRequest`,
+      `RoleApprovalRequest`, `ApprovalDecision`. Each approval ROUND is an immutable historical row
+      (proposed band, notes, decision, finance comments, edited band) — compensation governance is
+      reconstructible per round, not from `audit_log`. Band separation: `Role.salaryBand` is now the
+      AUTHORITATIVE (finance-approved) band that feeds FIT; the PROPOSED band lives on the round.
+      `Role` gains `latestApproval` (embedded latest-round summary) + `needsReapproval` (derived).
+      `POST /roles/{id}/publish` now requires `approved` status (`422 NOT_APPROVED`). Re-approval guard:
+      a material edit (title, family/sub-family, experience band, salary band, JD bullets) to an
+      approved/live role reverts it to `submitted`. **(part 3 — AI JD generation)** adds `POST
+      /roles/generate-jd` (HR) — the LLM drafts a complete structured JD from a short prompt onto the
+      Role/RoleJD fields (schema `GeneratedJd`) for the PostRole form to pre-fill; NEVER auto-saved or
+      auto-submitted. `jobFamily`/`subFamily` are validated against the WTW taxonomy (re-prompted once,
+      left blank rather than guessed if still invalid); `suggestedSalaryBand` is a suggestion only
+      (finance owns the authoritative band); `source: 'unavailable'` on no-key/error/timeout so HR fills
+      the form manually. Additive; no breaking change.
+    - **1.6.0** — FIT v3 async provisional flow (V3.4). New `ScoringStatus` enum
+      (`provisional`/`complete`/`failed`) + a required `Application.scoringStatus` — a SYSTEM-OWNED axis
+      (no API path sets it) tracking the FIT-scoring lifecycle, orthogonal to `ApplicationStatus` and
+      distinct from `FitBreakdown.profileIncomplete`. Under fit-v3 an application is stored `provisional`
+      with the deterministic score (≤60) while the AI-evidence layer (+40) computes in the background,
+      then flips to `complete` (or `failed` after exhausting retries during a provider outage). Every
+      fit-v1 application is `complete` at create (unchanged, synchronous). Additive; no breaking change.
+      (`scoring_version` still `fit-v1` until the v3 flip in V3.6, after threshold sign-off — so
+      `provisional`/`failed` do not occur in normal operation yet.)
+    - **1.5.0** — FIT v3 groundwork (V3.1–V3.2). `Role`/`RoleCreate`/`RoleUpdate` gain optional
+      `requiredSkills[]` + `niceToHaveSkills[]` (the FIT v3 skills-dimension inputs). Adds
+      `POST /roles/draft-skills` (HR) — LLM auto-drafts skills from the JD for the PostRole form to
+      pre-fill (HR edits/confirms before save; never writes a role); deterministic keyword fallback when
+      no LLM key. `CandidateProfile` now declares `skills[]` explicitly (already persisted by the step-4
+      PATCH + surfaced on `CandidateSummary`; a v3 skills input). `FitDimension.dimension` widened with
+      the 7 v3 dimension keys (`skills`, `logistics`, `family_tags`, `profile_signal`, `work_relevance`,
+      `project_impact`, `education_relevance`). Additive; no breaking change. (`scoring_version` still
+      `fit-v1` until the v3 flip in V3.6, after threshold sign-off.)
+    - **1.4.0** — change-set 2. Wizard drops three more questions — `ctcFirm` (step 5), `searchStatus`
+      (step 1), and `orgMatrix` (step 5) — all kept OPTIONAL on `CandidateProfile` (seed/import may set
+      them; HR pool still displays `searchStatus` where present). FIT ripple: a missing `searchStatus`
+      applies NO status nudge (0); a missing `orgMatrix` yields a NEUTRAL cultureFit (55) for
+      wizard-built profiles. `ApplicationStatus` gains `hired` (a real terminal status reached via the
+      decision PATCH or a pipeline move to the `hired` stage — status + stage now move together and fire
+      the hired email). Adds `GET /applications` (HR global, paginated, FIT-ranked). Additive and
+      optional-loosening only; no breaking change. `SCORING_VERSION` unchanged (rules for PRESENT values
+      are identical; only absent-value defaults changed).
+    - **1.3.0** — pre-Phase-4 wizard/profile change set. Wizard no longer collects `workAuth`
+      (removed from step 2) or `compPhilosophy` (removed from step 5); both remain OPTIONAL
+      `CandidateProfile` fields (seed/import may still set them) but are never required and are not FIT
+      inputs. The server cultureFit heuristic no longer reads `compPhilosophy` (org-matrix weights
+      re-normalized so the mission-aligned ceiling is unchanged; no seeded score or hand-computed FIT
+      fixture moves). Adds the resume-parse pipeline: `POST /candidates/me/resume/parse` (multipart,
+      PDF/DOCX ≤5MB) and `POST /candidates/me/resume/parse-text` (pasted text) return a structured
+      `ParsedResumeResult` for the wizard step-4 confirm screen — NEVER auto-saved (invariant #4), with
+      an LLM→deterministic-mock fallback chain. `CandidateProfile` gains optional structured
+      `workHistory[]`/`education[]`/`resumeSummary` (the confirmed parse, persisted by the step-4 PATCH;
+      shown on the profile preview + HR's read-only view). Adds the "Add your project" step-6 field:
+      `POST /candidates/me/projects/upload` (multipart PDF/ZIP/image ≤10MB → `ProjectFile`) +
+      `GET /candidates/{candidateId}/projects/{fileId}` (fetch bytes); `CandidateProfile` gains optional
+      `projectLinks[]` + `projectFiles[]` (`ProjectFile`). Files stored server-side with generated,
+      path-traversal-safe names. **Honesty fix**: `ParsedResumeResult.source` gains `unparsed` (+ a
+      `reason`) — when we can't read a résumé (no key / LLM error / timeout / too little text), the API
+      returns EMPTY sections + a reason so the UI shows an honest "couldn't read it" notice instead of a
+      silent canned `mock` fallback; the résumé-parse LLM timeout was raised to 12s (a multi-page parse
+      exceeds the narrative's 3s). Additive and optional-loosening only; no breaking change.
+    - **1.2.0** — added `GET /dashboard/funnel`: an HR-only funnel-analytics read derived from
+      `audit_log` (application create/decision/stage-move events). Returns per-stage reached-counts
+      over a trailing window plus the median time-to-hire, backing the Dashboard TTH tile and future
+      funnel charts. Read-only (no audit row); the `medianTimeToHireDays` on `DashboardStats` is now
+      computed from the same source (was a placeholder). Additive; no breaking change.
+    - **1.1.0** — added `POST /roles/{roleId}/candidates/{candidateId}/narrative`: an HR-only,
+      recruiter-facing LLM narrative (3–4 sentences) of WHY a candidate fits a role. The narrative is
+      DECORATIVE — it never influences FIT scores or ranking (deterministic FIT stays the sole ranking
+      authority). It is derived ONLY from the FIT breakdown + role JD + non-sensitive profile fields
+      (never salary expectations, hide-from data, email, or phone), cached per (candidate, role,
+      scoring_version, profile_version), and falls back silently to the template rationale when the LLM
+      key is missing or the call errors/times out. Additive; no breaking change.
+    - **1.0.1** — added `CandidateProfile.workModes` (optional `WorkMode[]`). Additive: the FIT
+      work-mode dimension reads it from the profile snapshot; aligns `CandidateProfile` with the
+      existing `CandidateSummary.workModes`. No breaking change.
+    - **1.0.0** — initial contract.
+
+servers:
+  - url: /api/v1
+    description: Versioned base path (mounted on the API host, e.g. http://localhost:4000/api/v1)
+
+tags:
+  - name: auth
+    description: Candidate email-OTP and HR staff login; token refresh; current principal.
+  - name: roles
+    description: HR role authoring — CRUD, lifecycle transitions, publish-to-website.
+  - name: roles-public
+    description: Unauthenticated reads of live roles for the public Talent Engine.
+  - name: candidates
+    description: Candidate profile wizard (draft steps, go-live, self read) and the HR pool.
+  - name: applications
+    description: Apply-with-profile, candidate's own applications, HR ranked list, HR decisions.
+  - name: fit
+    description: FIT breakdowns, candidate matched roles, HR suggested matches, frozen config.
+  - name: pipeline
+    description: Per-role pipeline board — stage counts and moves.
+  - name: ops
+    description: Health and the dev-only mock email outbox.
+  - name: interviews-v1_1
+    description: '[v1.1 STUB] Interview scheduling & feedback — not implemented in v1.'
+  - name: offers-v1_1
+    description: '[v1.1 STUB] Offers & salary gate — not implemented in v1.'
+  - name: social-v1_1
+    description: '[v1.1 STUB] LinkedIn/X social syndication — not implemented in v1.'
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ───────────────────────────── auth ─────────────────────────────
+  /auth/candidate/otp/request:
+    post:
+      tags: [auth]
+      operationId: requestCandidateOtp
+      summary: Request a login OTP for a candidate email
+      description: |
+        Sends a one-time code to the email via the mock mailer, which writes it to the dev
+        outbox (`GET /ops/outbox`). Always returns 200 for a well-formed email to avoid
+        account enumeration. Rate-limited server-side.
+      security: []
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpRequest'
+      responses:
+        '200':
+          description: OTP dispatched (code is in the dev outbox).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpRequestResult'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/candidate/otp/verify:
+    post:
+      tags: [auth]
+      operationId: verifyCandidateOtp
+      summary: Verify a candidate OTP and issue a token
+      description: Exchanges a valid email + OTP code for a candidate JWT. Rate-limited server-side.
+      security: []
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpVerify'
+      responses:
+        '200':
+          description: Token issued for the candidate principal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/hr/login:
+    post:
+      tags: [auth]
+      operationId: hrLogin
+      summary: HR staff login (email + password)
+      description: Authenticates an HR staff member and issues an `hr` JWT. Rate-limited server-side.
+      security: []
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HrLogin'
+      responses:
+        '200':
+          description: Token issued for the HR principal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/google:
+    post:
+      tags: [auth]
+      operationId: googleSignIn
+      summary: Sign in with Google (ID token)
+      description: >
+        Verifies a Google ID token server-side and issues a JWT session. The verified email is mapped
+        to a persona: a configured staff allowlist (or staff domain) yields an `hr` session bound to
+        the existing staff `users` row; everyone else becomes a `candidate` (the shell is created on
+        first sign-in, like OTP verify). Rate-limited. Returns 503 when Google sign-in is not
+        configured on the server, 401 for an invalid/unverified token or a staff email with no user row.
+      security: []
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleSignIn'
+      responses:
+        '200':
+          description: Token issued for the resolved principal (candidate or staff).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshToken
+      summary: Exchange a valid token for a fresh one
+      description: Issues a new JWT for a still-valid principal, extending the session.
+      responses:
+        '200':
+          description: New token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: The current authenticated principal
+      description: Returns the principal (persona, ids, capabilities) derived from the bearer token.
+      responses:
+        '200':
+          description: The principal derived from the token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principal'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ───────────────────────────── roles (HR) ─────────────────────────────
+  /roles:
+    get:
+      tags: [roles]
+      operationId: listRoles
+      summary: List roles (HR)
+      description: HR-only list of all roles, optionally filtered by lifecycle status.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RoleStatus'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Role' }
+                  total: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [roles]
+      operationId: createRole
+      summary: Create a role draft (HR)
+      description: |
+        Creates a role in `draft` status from the structured JD form (PostRole). Requires
+        the `post_role` capability. Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCreate'
+      responses:
+        '201':
+          description: Draft created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /roles/{roleId}:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [roles]
+      operationId: getRole
+      summary: Get a role (HR)
+      description: HR-only read of a single role by id (any lifecycle status).
+      responses:
+        '200':
+          description: The role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [roles]
+      operationId: updateRole
+      summary: Edit a role draft (HR)
+      description: Partial update of an editable role. Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleUpdate'
+      responses:
+        '200':
+          description: Updated role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [roles]
+      operationId: deleteRole
+      summary: Permanently delete a role (HR / its TIR)
+      description: >
+        PERMANENTLY deletes a role and its dependent rows (applications, pipeline, narratives,
+        AI evidence, marketing, approvals). Unlike closing (a reversible status transition), this is
+        irreversible and the role vanishes from every view, including the public careers site. A TIR
+        may delete only a role they own; HR may delete any. Writes an audit row.
+      x-audit: true
+      responses:
+        '204': { description: Deleted. No content. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /roles/{roleId}/transition:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    post:
+      tags: [roles]
+      operationId: transitionRole
+      summary: Transition a role's lifecycle status (HR)
+      description: |
+        Moves a role between lifecycle states. v1 supports the `draft → live → paused → closed`
+        subset (and `paused → live`). The `to` enum also lists `submitted` and `approved`, which
+        are **reserved for the v1.1 requisition flow** and rejected in v1 with `422`. Illegal
+        transitions (e.g. `closed → live`) return `422 INVALID_TRANSITION`. Writes an audit row.
+
+        Note: `paused` is a v1 addition not present in the v8 prototype (MASTER_PLAN 3.C.2
+        pause/close); the UI label layer needs a `paused → "Paused"` badge (amber tone). A paused
+        role is excluded from the public endpoints immediately.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleTransition'
+      responses:
+        '200':
+          description: Transitioned role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/{roleId}/publish:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    post:
+      tags: [roles]
+      operationId: publishRole
+      summary: Publish a role to the website (HR)
+      description: |
+        Publishes the role to the ARTPARK website (`website: true`), which makes it live and
+        readable at the public endpoints. **Gated on finance approval (contract 1.7.0): the role must
+        be in `approved` status** — publishing a role that isn't `approved` returns `422`
+        (`NOT_APPROVED`). This gate is server-enforced, not UI-only. The `social` channels (LinkedIn/X)
+        are present in the request shape but **disabled in v1** — sending them returns `422` (mirrors
+        the v8 PublishRole screen, which renders the social row disabled with a "v1.1" badge). Social
+        goes live in v1.1 via `/social/publish`. Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRequest'
+      responses:
+        '200':
+          description: Published; role is now live on the website.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishResult'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/{roleId}/marketing:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [marketing]
+      operationId: getRoleMarketing
+      summary: Get the marketing/syndication status for a live role (HR)
+      description: |
+        Added in contract 1.17.0. Returns the syndication state for a LIVE role — the public URL to
+        share plus, per channel (`linkedin`, `naukri`, `indeed`), any saved post copy and whether it's
+        been marked posted (with who + when). The role must be `live` (`422 ROLE_NOT_LIVE` otherwise).
+        Gated by `market_role` (HR). This backs the Marketing screen; posting itself is manual in v1
+        (HR copies the generated copy into each platform) — no external API is called.
+      responses:
+        '200':
+          description: The role's marketing state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleMarketing'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/{roleId}/marketing/generate:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    post:
+      tags: [marketing]
+      operationId: generateMarketingCopy
+      summary: AI-generate platform-tailored post copy for a channel (HR)
+      description: |
+        Added in contract 1.17.0. Generates ready-to-post copy for one channel from the role's JD —
+        LinkedIn (engaging long-form), Naukri/Indeed (structured job description). Uses the configured
+        LLM when available, else a deterministic template (never fails; `source` says which). HR edits
+        the returned copy before posting. Does NOT persist — saving happens when HR marks it posted.
+        Gated by `market_role` (HR). The role must be `live`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel]
+              properties:
+                channel: { $ref: '#/components/schemas/MarketingChannel' }
+      responses:
+        '200':
+          description: The generated copy for the channel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketingCopy'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/{roleId}/marketing/{channel}:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+      - name: channel
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/MarketingChannel' }
+    put:
+      tags: [marketing]
+      operationId: saveMarketingPost
+      summary: Save a channel's copy + posted state (HR)
+      description: |
+        Added in contract 1.17.0. Upserts the post copy for a channel and its posted flag. Marking
+        `posted: true` records the acting HR user + timestamp (this is the manual "I posted it on
+        LinkedIn/Naukri/Indeed" toggle for v1 — no external API call). Setting `posted: false` clears
+        the posted marker but keeps the copy. Gated by `market_role` (HR). The role must be `live`.
+        Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarketingPostUpdate'
+      responses:
+        '200':
+          description: The saved post state for the channel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketingPost'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/draft-skills:
+    post:
+      tags: [roles]
+      operationId: draftRoleSkills
+      summary: Auto-draft role skills from the JD (HR, LLM)
+      description: |
+        Added in contract 1.5.0. Given the JD content (title + family + bullets), asks the LLM to draft
+        `requiredSkills` + `niceToHaveSkills` for the role. HR reviews/edits before saving — this NEVER
+        writes to a role; it only returns suggestions the PostRole form pre-fills. Works during role
+        CREATION (no roleId needed) since it operates on the JD in the body. Falls back to a deterministic
+        keyword extraction from the bullets when no LLM key / the call errors (so the button always
+        returns something). Cached per JD-hash. Gated by `post_role`. Writes an audit row (event only).
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jd]
+              properties:
+                title: { type: string }
+                jobFamily: { $ref: '#/components/schemas/JobFamily' }
+                jd: { $ref: '#/components/schemas/RoleJD' }
+      responses:
+        '200':
+          description: Suggested skills (for on-screen review; nothing is saved).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DraftedSkills' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /roles/generate-jd:
+    post:
+      tags: [roles]
+      operationId: generateJd
+      summary: Generate a complete JD from a short prompt (HR, LLM)
+      description: |
+        Added in contract 1.7.0 (FIN.3). HR types a short hiring prompt (e.g. "senior robotics engineer
+        for the healthcare AI team, 4-7 yrs, hybrid Bangalore") and the LLM drafts a complete structured
+        JD onto the Role/RoleJD fields, which pre-fills the editable PostRole form. GUARDRAIL: this NEVER
+        writes a role and NEVER auto-submits — HR reviews/edits every field first. `jobFamily`/`subFamily`
+        are validated against the WTW taxonomy (re-prompted once, left blank if still invalid — never a
+        guessed value). `suggestedSalaryBand` is a SUGGESTION only (finance owns the real band). On no
+        LLM key / error / timeout the response is `source: 'unavailable'` with an empty draft and HR fills
+        the form manually. Gated by `post_role`. Writes an audit row (event only, no prompt/JD content).
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              additionalProperties: false
+              properties:
+                prompt:
+                  type: string
+                  minLength: 8
+                  maxLength: 2000
+                  description: The short hiring prompt describing the role.
+      responses:
+        '200':
+          description: The generated JD (for on-screen review/edit; nothing is saved).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GeneratedJd' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /roles/generate-jd/upload:
+    post:
+      tags: [roles]
+      operationId: generateJdFromDocument
+      summary: Generate a JD from an uploaded document (PDF/DOCX)
+      description: |
+        Added in contract 1.21.0. A role author (hiring manager / TIR) uploads an EXISTING job
+        description document (PDF or DOCX) instead of writing a prompt. The server extracts the text
+        and structures it into the Role/RoleJD fields (reusing the résumé text extractor), returning the
+        same `GeneratedJd` shape to pre-fill the editable PostRole form. Same guardrails as
+        `/roles/generate-jd`: NEVER writes a role, NEVER auto-submits; taxonomy validated/blank-on-fail;
+        `source: 'unavailable'` on no LLM key. 415 for a non-PDF/DOCX file; 413 over 5MB; 422 when too
+        little text can be extracted (e.g. a scanned image). Gated by `create_role`. Audited (event only).
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The JD document (PDF or DOCX), 5MB max.
+      responses:
+        '200':
+          description: The generated JD (for on-screen review/edit; nothing is saved).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GeneratedJd' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BadRequest' }
+        '415': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  # ───────────────────── role approval (finance requisition flow, 1.7.0) ─────────────────────
+  /roles/{roleId}/submit:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    post:
+      tags: [roles]
+      operationId: submitRoleForApproval
+      summary: Submit a finished role to HR (hiring manager)
+      description: |
+        The hiring manager submits a finished `draft` role straight to HR — there is NO approver step
+        (removed in 1.18.0). The compensation band the HM sends is AUTHORITATIVE, and the role goes
+        directly to `approved` (ready for HR to publish). Gated by `submit_role` (hiring manager). A
+        publishable JD summary is required (`422` otherwise); `422` if the role is not a `draft`. Writes
+        an audit row; notifies HR that a role is ready to publish. (The operationId is kept for contract
+        stability; its semantics are now "submit to HR", not "submit for approval".)
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleSubmitRequest' }
+      responses:
+        '200':
+          description: The role, now `submitted`, with its `latestApproval` summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/{roleId}/approvals:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [roles]
+      operationId: listRoleApprovals
+      summary: Approval-round history for a role (HR/HM)
+      description: |
+        The ordered approval-round ledger for a role — kept for HISTORY only (the live approver flow was
+        removed in 1.18.0; no new rounds are written). Readable by HR/HM (`view_roles`). A role authored
+        after 1.18.0 has no rounds (empty array).
+      responses:
+        '200':
+          description: The role's approval rounds, oldest first (may be empty).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RoleApprovalRound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────── roles (public) ─────────────────────────────
+  /public/roles:
+    get:
+      tags: [roles-public]
+      operationId: listPublicRoles
+      summary: List live roles (public)
+      description: |
+        Unauthenticated. Returns only `live` roles in the public shape (no internal counts, no
+        salary band). Backs the Talent Engine Browse list.
+      security: []
+      parameters:
+        - name: jobFamily
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/JobFamily' }
+        - name: workMode
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/WorkMode' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of live public roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PublicRole' }
+                  total: { type: integer, minimum: 0 }
+
+  /public/roles/{roleId}:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [roles-public]
+      operationId: getPublicRole
+      summary: Get a live role (public)
+      description: Unauthenticated. 404 if the role is not live. Backs JobDetail.
+      security: []
+      responses:
+        '200':
+          description: The public role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicRole'
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────── candidates ─────────────────────────────
+  /candidates:
+    post:
+      tags: [candidates]
+      operationId: createCandidateDraft
+      summary: Start a candidate profile draft
+      description: |
+        Creates the candidate's draft profile after email verification. Requires the DPDP
+        consent flag. The wizard then autosaves per step via `PATCH /candidates/me/steps/{step}`.
+        Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CandidateDraftCreate'
+      responses:
+        '201':
+          description: Draft created (status `draft`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateProfile'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: A profile already exists for this candidate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    get:
+      tags: [candidates]
+      operationId: searchCandidatePool
+      summary: Search the candidate pool (HR)
+      description: |
+        HR-only talent pool. `hide_from` is enforced **server-side**: candidates who hid
+        themselves from this org never appear here, in search, or in suggested matches.
+        Returns pool summary cards.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Free-text search (name, tagline, skills).
+          schema: { type: string }
+        - name: jobFamily
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/JobFamily' }
+        - name: searchStatus
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/SearchStatus' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of pool candidates (hide_from already applied).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CandidateSummary' }
+                  total: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /candidates/me:
+    get:
+      tags: [candidates]
+      operationId: getMyProfile
+      summary: Get my own profile (candidate)
+      description: Returns the calling candidate's own profile only. Never another candidate.
+      responses:
+        '200':
+          description: The caller's profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateProfile'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/me/steps/{step}:
+    parameters:
+      - name: step
+        in: path
+        required: true
+        description: Wizard step number (1–6).
+        schema: { type: integer, minimum: 1, maximum: 6 }
+    patch:
+      tags: [candidates]
+      operationId: patchProfileStep
+      summary: Autosave one wizard step (candidate)
+      description: |
+        Per-step partial save of the profile draft. The body is the fields for that step only
+        (see `CandidateProfile` for the full field set). Parsed resume/LinkedIn data is saved
+        here but is **never auto-submitted** — the candidate confirms on screen first (step 4).
+        Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CandidateStepPatch'
+      responses:
+        '200':
+          description: Draft after applying the step.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateProfile'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/me/go-live:
+    post:
+      tags: [candidates]
+      operationId: goLive
+      summary: Make my profile live (candidate)
+      description: |
+        Validates the full profile, derives job families/sub-families from the taxonomy,
+        stamps `profile_version`, and serializes the canonical `profile_json`. After this the
+        candidate appears in FIT-matched browsing and can apply. Returns `422` if the profile
+        is incomplete. Writes an audit row.
+      x-audit: true
+      responses:
+        '200':
+          description: Profile is now live.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateProfile'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /candidates/me/resume/parse:
+    post:
+      tags: [candidates]
+      operationId: parseResumeFile
+      summary: Parse an uploaded resume into structured fields (candidate)
+      description: |
+        Added in contract 1.3.0. Extracts text from an uploaded resume (PDF or DOCX, ≤5MB) and asks
+        the LLM to return structured `{ experience, education, skills, summary, links }` for the wizard
+        step-4 confirm screen. INVARIANT #4 UPHELD: this NEVER writes to the profile — it returns the
+        parse for the candidate to review/edit/approve on screen; only a subsequent
+        `PATCH /candidates/me/steps/4` persists the confirmed data. Fallback chain: no LLM key or an
+        LLM error/timeout → a deterministic mock parse (so the flow always works). 415 for an
+        unsupported type, 413 if too large, 422 if the file has no extractable text. `source` tells the
+        UI whether the LLM or the mock produced the result. Writes an audit row (event only, no content).
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The resume file (PDF or DOCX), ≤5MB.
+      responses:
+        '200':
+          description: The parsed resume (for on-screen confirmation; nothing is saved).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParsedResumeResult'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413':
+          description: File too large (>5MB).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: Unsupported file type (only PDF/DOCX).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /candidates/me/resume/parse-text:
+    post:
+      tags: [candidates]
+      operationId: parseResumeText
+      summary: Parse pasted resume / profile text into structured fields (candidate)
+      description: |
+        Added in contract 1.3.0. Same parse + confirm flow as `parseResumeFile`, but the source is
+        pasted plain text (e.g. a LinkedIn "About/Experience" copy-paste) instead of a file. INVARIANT
+        #4 UPHELD — returns the parse for on-screen review; nothing is saved until the confirmed
+        `PATCH /candidates/me/steps/4`. Same LLM→mock fallback chain. 422 if the text is empty/too
+        short to parse. Writes an audit row (event only, no content).
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 30
+                  maxLength: 20000
+                  description: The pasted resume/profile text (30–20000 chars).
+      responses:
+        '200':
+          description: The parsed text (for on-screen confirmation; nothing is saved).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParsedResumeResult'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /candidates/me/projects/upload:
+    post:
+      tags: [candidates]
+      operationId: uploadProjectFile
+      summary: Upload a project file (candidate)
+      description: |
+        Added in contract 1.3.0. Uploads one project file (PDF/ZIP/image, ≤10MB) for the "Add your
+        project" step-6 field. Stores it server-side with a generated, path-traversal-safe name and
+        returns its `ProjectFile` metadata. The candidate then adds that metadata to `projectFiles`
+        via the step-6 PATCH (this endpoint does not itself mutate the profile). 415 unsupported type,
+        413 too large. Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: The stored file's metadata.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectFile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413':
+          description: File too large (>10MB).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: Unsupported file type (only PDF/ZIP/image).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /candidates/{candidateId}/projects/{fileId}:
+    get:
+      tags: [candidates]
+      operationId: getProjectFile
+      summary: Fetch a stored project file
+      description: |
+        Added in contract 1.3.0. Returns the bytes of a stored project file. Readable by the owning
+        candidate or by HR (the file appears on the candidate's profile). 404 if unknown.
+      parameters:
+        - name: candidateId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: fileId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The file bytes.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/{candidateId}/resume:
+    get:
+      tags: [candidates]
+      operationId: getCandidateResume
+      summary: Fetch a candidate's résumé file
+      description: |
+        Added in contract 1.13.0. Returns the bytes of the candidate's stored résumé (PDF/DOC/DOCX),
+        when one is on file (`CandidateProfile.resumeFile`). Readable by the owning candidate or by HR
+        with `view_pool`. Served inline (Content-Disposition inline) so it can be previewed in-browser;
+        clients add `?download=1` to force a download. 404 when the candidate has no résumé file.
+      parameters:
+        - name: candidateId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: download
+          in: query
+          required: false
+          description: When '1'/'true', serve as an attachment (download) instead of inline.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The résumé bytes.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/{candidateId}/comments:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+    get:
+      tags: [candidates]
+      operationId: listCandidateComments
+      summary: List internal staff comments on a candidate (staff)
+      description: |
+        Added in contract 1.14.0. Returns the internal staff comments (notes/feedback) left on this
+        candidate's profile, newest first. These are INTERNAL ONLY — never shown to the candidate and
+        never emailed. Scoped to the CANDIDATE (not a single application), so they persist across every
+        role the candidate applies to. Gated by `comment_candidate` (staff personas). Subject to
+        `hide_from`: a candidate hidden from the caller's org returns `404`.
+      responses:
+        '200':
+          description: The candidate's staff comments, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CandidateComment' }
+                  total: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [candidates]
+      operationId: createCandidateComment
+      summary: Post an internal staff comment on a candidate (staff)
+      description: |
+        Added in contract 1.14.0. Records an internal staff comment on the candidate's profile. The
+        author (id, display name, initials) is taken from the authenticated staff principal — never the
+        request body. Writes an audit row. Gated by `comment_candidate` (staff personas).
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCandidateComment'
+      responses:
+        '201':
+          description: The created comment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateComment'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/{candidateId}/comments/{commentId}:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+      - name: commentId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    delete:
+      tags: [candidates]
+      operationId: deleteCandidateComment
+      summary: Delete an internal staff comment (author only)
+      description: |
+        Added in contract 1.14.0. Deletes a staff comment. Only the ORIGINAL AUTHOR may delete their own
+        comment (enforced server-side); another staff user gets `403`. Writes an audit row. Gated by
+        `comment_candidate`.
+      x-audit: true
+      responses:
+        '204':
+          description: Comment deleted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/me/delete-request:
+    post:
+      tags: [candidates]
+      operationId: requestProfileDeletion
+      summary: '[DPDP] Request deletion of my profile'
+      description: |
+        Records a DPDP deletion request for the calling candidate. Reserved now for additivity;
+        the full delete flow (with export) is Phase 4 (MASTER_PLAN 4.B.1). Writes an audit row.
+      x-status: v1-phase4
+      x-audit: true
+      responses:
+        '202':
+          description: Deletion request recorded.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/{candidateId}:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+    get:
+      tags: [candidates]
+      operationId: getPoolCandidate
+      summary: Get a pool candidate (HR)
+      description: |
+        HR-only read of a single pool candidate. Subject to `hide_from`: a candidate hidden
+        from this org returns `404` (not `403`, to avoid confirming existence). A candidate
+        principal calling this for any id other than their own returns `403`.
+      responses:
+        '200':
+          description: The candidate (pool view).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateSummary'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────── applications ─────────────────────────────
+  /applications:
+    get:
+      tags: [applications]
+      operationId: listAllApplications
+      summary: All applications across all roles, FIT-ranked (HR)
+      description: |
+        Added in contract 1.4.0. The HR global Applications-Received view — every application across
+        every role, FIT-ranked (default `fit`), paginated. Each item carries its stored `fit` breakdown
+        so the UI renders API values only (never recomputes); `matched` is `score >= 70`; a
+        profile-incomplete row (a legacy pre-profile application) is flagged and never outranks a
+        genuinely-scored one. Optional
+        `roleId` + `status` filters. Gated by `decide_application` (HR). The UI groups the flat list by
+        role for display (role header + count) using the role list it already holds.
+      parameters:
+        - name: roleId
+          in: query
+          required: false
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ApplicationStatus' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [fit, recent]
+            default: fit
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of FIT-ranked applications across all roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ApplicationWithCandidate' }
+                  total: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [applications]
+      operationId: createApplication
+      summary: Apply to a role with my profile (candidate)
+      description: |
+        Auto-applies from the candidate's stored live profile. On create the server snapshots
+        `profile_snapshot`, computes and stores `fit_breakdown`, and stamps `scoring_version`.
+        `UNIQUE(candidate_id, role_id)` — a duplicate returns `409 ALREADY_APPLIED`. Requires a
+        live profile (`422` otherwise) and a live role (`404`/`422`). Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationCreate'
+      responses:
+        '201':
+          description: Application created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The candidate has already applied to this role.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /applications/me:
+    get:
+      tags: [applications]
+      operationId: listMyApplications
+      summary: My applications (candidate)
+      description: The calling candidate's own applications with current status. Backs MyApplications.
+      responses:
+        '200':
+          description: The caller's applications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Application' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /roles/{roleId}/applications:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [applications]
+      operationId: listRoleApplications
+      summary: Applications for a role, FIT-ranked (HR)
+      description: |
+        HR list of applications to a role. Default sort is `fit` — highest FIT score first,
+        top-to-bottom (backs ApplicationsReceived). Each item carries its stored `fit` breakdown
+        so the UI renders API values only (never recomputes). `matched` is `score >= 70`.
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [fit, recent]
+            default: fit
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ApplicationStatus' }
+      responses:
+        '200':
+          description: FIT-ranked applications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ApplicationWithCandidate' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /applications/{applicationId}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    get:
+      tags: [applications]
+      operationId: getApplication
+      summary: Get an application (HR or owning candidate)
+      description: |
+        Returns a single application. HR may read any application; a candidate may read only
+        their own (else `403`). Includes the stored FIT breakdown.
+      responses:
+        '200':
+          description: The application.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationWithCandidate'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [applications]
+      operationId: decideApplication
+      summary: Decide on an application (HR)
+      description: |
+        HR sets the application status (`reviewed`, `shortlisted`, `rejected`). A `shortlisted`
+        or `rejected` decision triggers the automated candidate status email (mock mailer → dev
+        outbox) — asserted in tests, not optional. The email fires only on an actual status
+        **transition** (e.g. `reviewed → shortlisted`); a no-op decision to the same status does
+        not re-send. This keeps a single email per decision even though `POST
+        /applications/{id}/pipeline` can drive the same transition. FIT never auto-rejects; this
+        is a human decision. Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationDecision'
+      responses:
+        '200':
+          description: Updated application.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  # ───────────────────────────── fit ─────────────────────────────
+  /roles/matched:
+    get:
+      tags: [fit]
+      operationId: listMatchedRoles
+      summary: FIT-sorted live roles for me (candidate)
+      description: |
+        Live roles scored against the calling candidate's live profile, sorted highest-FIT
+        first, each with the top "why this matches you" reasons. Backs the FIT-sorted Browse.
+        Requires a live profile (`422` otherwise).
+      responses:
+        '200':
+          description: FIT-sorted matched roles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MatchedRole' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /roles/{roleId}/suggested-matches:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [fit]
+      operationId: listSuggestedMatches
+      summary: Suggested pool matches for a role (HR)
+      description: |
+        Pool candidates scoring ≥70 for this role who have **not** already applied. `hide_from`
+        enforced server-side. Backs the CandidateModal "Suggested Matches" tab.
+      responses:
+        '200':
+          description: Suggested candidates with their FIT.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SuggestedMatch' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /roles/{roleId}/candidates/{candidateId}/narrative:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+      - $ref: '#/components/parameters/CandidateId'
+    post:
+      tags: [fit]
+      operationId: getCandidateNarrative
+      summary: LLM narrative — why this candidate fits this role (HR)
+      description: |
+        Added in contract 1.1.0. Returns a short (3–4 sentence) recruiter-facing narrative of WHY the
+        candidate fits the role, for the CandidateModal "AI summary" block. HR-only (`view_pool`).
+
+        **The narrative is DECORATIVE — it NEVER influences FIT scores or ranking.** Deterministic FIT
+        (the frozen scorer) remains the sole ranking authority; this is an explanation layer over an
+        already-computed breakdown. The prompt is built from ONLY the deterministic FIT breakdown, the
+        role JD, and non-sensitive profile fields (tagline, families, skills, city). It NEVER includes
+        salary expectations, `hide_from` data, email, or phone.
+
+        **Fallback-safe:** when the LLM key is unset or the provider errors/times out (3s cap), the
+        response falls back to the deterministic template rationale (`source: 'template'`) — the caller
+        never sees an error for a narrative. Results are cached per (candidate, role, `scoringVersion`,
+        `profileVersion`) so the same pair is never re-generated. The candidate must have applied to the
+        role OR be a live pool candidate (a real breakdown must exist). Writes an audit row for the LLM
+        call (event only, no payload).
+      x-audit: true
+      responses:
+        '200':
+          description: The narrative (LLM-generated or the template fallback).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateNarrative'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/{candidateId}/signals:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+    post:
+      tags: [fit]
+      operationId: getCandidateSignals
+      summary: Candidate signals — evidence-backed observations beyond the score (HR)
+      description: |
+        Added in contract 1.9.0. Returns evidence-backed OBSERVATIONS about a candidate for the HR
+        CandidateModal's "Signals" panel — tenure pattern, ownership/initiative, coachability, and
+        domain/progression. HR-only (`view_pool`).
+
+        **Signals are DELIBERATELY NOT part of the score and NEVER auto-reject.** They are insights to
+        EXPLORE in an interview, never a verdict. Every signal cites its evidence (a quote or a factual
+        basis) and is phrased as "worth exploring", not a judgement. The model is instructed NEVER to
+        infer or comment on age, gender, religion, caste, marital/family status, health, politics, or
+        any protected characteristic; a signal that would require such an inference must be omitted.
+
+        Input is an ALLOW-LIST projection: work history, education, skills, and the candidate's own
+        free-text essays — plus, optionally, LINKEDIN CONTENT the HR user has PASTED into the request
+        body (`linkedinText`), clearly labelled as HR-supplied. We never scrape linkedin.com. Salary/
+        CTC, email, phone, and `hide_from` are never sent. Fallback-safe: on any LLM failure the
+        response is an empty signal set (`source: 'unavailable'`), never an error. Cached per
+        (candidate, `profileVersion`) UNLESS `linkedinText` is supplied (a pasted-content run always
+        re-analyses and is not cached). Writes an audit row for the call (event only, no content).
+      x-audit: true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                linkedinText:
+                  type: string
+                  maxLength: 20000
+                  description: |
+                    OPTIONAL LinkedIn content the HR user copied (About section, posts, or comments).
+                    Runs the same signal analysis on this HR-supplied text on demand. Clearly labelled
+                    as HR-supplied in the prompt; never scraped. A run with this set is not cached.
+      responses:
+        '200':
+          description: The candidate signals (LLM-generated or an empty unavailable set).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateSignals'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /candidates/{candidateId}/resume-check:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+    post:
+      tags: [fit]
+      operationId: resumeCheck
+      summary: The AI résumé-contradiction flag (HR; lazy, fallback-safe)
+      description: |
+        Added in contract 1.11.0. The one AI-based candidate flag: does the résumé contradict ITSELF
+        (e.g. claimed years vs the dated roles)? HR-only (`view_pool`). Reads only allow-listed evidence
+        (work history / education / skills / essays), guardrailed like candidate-signals (protected-
+        characteristic post-filter, no employment-gap comments, "worth exploring" phrasing). NEVER
+        affects the FIT score. Fallback-safe: any LLM failure → `{ flag: null }`, never an error.
+      x-audit: false
+      responses:
+        '200':
+          description: The résumé-contradiction flag, or null if the record is internally consistent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flag]
+                additionalProperties: false
+                properties:
+                  flag:
+                    oneOf:
+                      - $ref: '#/components/schemas/CandidateFlag'
+                      - type: 'null'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /fit/config:
+    get:
+      tags: [fit]
+      operationId: getFitConfig
+      summary: Current FIT scoring config (read-only)
+      description: |
+        The frozen v1 FIT weights and thresholds (dimension maxima, salary bands, culture
+        scaling, notice/location points, the `exploring` status nudge, and the `matched`
+        threshold of 70). Read-only; backs the HR SettingsPage config view. Never used by the UI
+        to recompute scores — the API is the sole source of computed scores.
+      responses:
+        '200':
+          description: The active FIT config.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FitConfig'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ───────────────────────────── pipeline ─────────────────────────────
+  /roles/{roleId}/pipeline:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [pipeline]
+      operationId: getPipelineBoard
+      summary: Pipeline board for a role (HR)
+      description: |
+        Stage counts and the applications in each stage, for the PipelineBoard. v1 uses the
+        `applied`/`shortlisted`/`rejected`/`hired` stages; the reserved v1.1 stages
+        (`requested`, `interviewing`, `feedback_pending`, `salary`, `offer`) are defined in the
+        enum but unused in v1.
+      responses:
+        '200':
+          description: The pipeline board.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineBoard'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /applications/{applicationId}/pipeline:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    post:
+      tags: [pipeline]
+      operationId: movePipelineStage
+      summary: Move an application to a pipeline stage (HR)
+      description: |
+        Moves an application to `toStage`. In v1 only the v1 stage subset is accepted
+        (`applied`, `shortlisted`, `rejected`, `hired`); reserved v1.1 stages return `422`. The
+        move keeps the application `status` in sync per the PipelineStage bijection, and — like
+        the decision endpoint — the candidate email fires only on an actual status **transition**
+        (never twice for the same transition). Writes an audit row.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineMove'
+      responses:
+        '200':
+          description: Updated application.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /applications/{applicationId}/interview-invite:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    post:
+      tags: [pipeline]
+      operationId: inviteToInterview
+      summary: Move a shortlisted application to the interview stage (HR)
+      description: |
+        Added in contract 1.16.0. Marks a SHORTLISTED application as invited to interview: it moves the
+        pipeline stage `shortlisted → interviewing` (the HR-facing `status` stays `shortlisted` — this is
+        a stage progression, not a new decision). Requires the application to be `shortlisted` (`422`
+        otherwise). Returns the updated application plus the org's Calendly `schedulingUrl` (from the
+        interview settings) so the UI can show a copy/open link — v1 does NOT email the candidate
+        (delivery is handled outside the system for now). Writes an audit row.
+      x-audit: true
+      responses:
+        '200':
+          description: The updated application + the scheduling link to share.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [application]
+                properties:
+                  application: { $ref: '#/components/schemas/Application' }
+                  schedulingUrl:
+                    type: string
+                    nullable: true
+                    description: 'The org Calendly link to share, or null if none is set yet.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /settings/interview:
+    get:
+      tags: [ops]
+      operationId: getInterviewSettings
+      summary: Get the org interview-scheduling settings (HR)
+      description: |
+        Added in contract 1.16.0. Returns the org's interview-scheduling settings — the Calendly
+        `schedulingUrl` HR shares with shortlisted candidates, plus an optional default message.
+        Empty strings when nothing is configured yet. Gated by `manage_pipeline` (HR).
+      responses:
+        '200':
+          description: The interview settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSettings'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [ops]
+      operationId: updateInterviewSettings
+      summary: Set the org interview-scheduling settings (HR)
+      description: |
+        Added in contract 1.16.0. Saves the org Calendly `schedulingUrl` (+ optional default message).
+        `schedulingUrl` must be a valid URL when non-empty. Gated by `manage_pipeline` (HR). Audited.
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InterviewSettings'
+      responses:
+        '200':
+          description: The saved settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSettings'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ───────────────────────────── ops ─────────────────────────────
+  /health:
+    get:
+      tags: [ops]
+      operationId: getHealth
+      summary: Liveness/health check
+      description: Unauthenticated liveness probe returning service status and version.
+      security: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /dashboard/stats:
+    get:
+      tags: [ops]
+      operationId: getDashboardStats
+      summary: HR dashboard aggregate stats
+      description: |
+        Aggregate counts for the HR Dashboard tiles: live jobs, total applications, matched
+        applications (FIT ≥ 70), and median time-to-hire. HR-only. Backs the v8 Dashboard
+        (Session C 1.C.1; funnel analytics from audit_log in 3.A.2).
+      responses:
+        '200':
+          description: Dashboard stats.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardStats'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /dashboard/funnel:
+    get:
+      tags: [ops]
+      operationId: getFunnelAnalytics
+      summary: HR hiring-funnel analytics (from audit_log)
+      description: |
+        The hiring funnel derived from `audit_log`: how many applications REACHED each pipeline
+        stage over a trailing window, plus the median time-to-hire (create → hired). HR-only,
+        read-only (writes no audit row). The window defaults to 90 days; pass `windowDays` to widen
+        it. Stage reach-counts are cumulative in intent (an application that was hired also reached
+        `applied`), computed from the create + decision + stage-move events.
+      parameters:
+        - name: windowDays
+          in: query
+          required: false
+          description: Trailing window in days for the analytics (default 90).
+          schema: { type: integer, minimum: 1, maximum: 3650, default: 90 }
+      responses:
+        '200':
+          description: Funnel analytics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FunnelAnalytics'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /ops/outbox:
+    get:
+      tags: [ops]
+      operationId: getOutbox
+      summary: Dev-only mock email outbox
+      description: |
+        Returns the mock mailer's outbox (automated status emails + OTP metadata). Dev/demo only
+        — backs the FounderInbox viewer. Returns `404` when `NODE_ENV=production` (the route is
+        not mounted in production).
+
+        SECURITY: `kind: 'otp'` messages are returned WITHOUT their `body` — the OTP plaintext is
+        never exposed here, even in dev, since this route is unauthenticated. To read the actual
+        code for the SignIn dev hint, use `GET /ops/dev/latest-otp` (also dev-only). Status emails
+        keep their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
+        contract-legal.
+      x-env: dev-only
+      responses:
+        '200':
+          description: Outbox messages, newest first (OTP bodies redacted).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OutboxMessage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Not available in production (route disabled when NODE_ENV=production).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /ops/dev/latest-otp:
+    get:
+      tags: [ops]
+      operationId: getLatestOtp
+      summary: Dev-only latest OTP code for an email
+      description: |
+        Returns the most recent OTP plaintext code sent to `email`, so the candidate SignIn screen
+        can surface it without a real inbox. DEV-ONLY: returns `404` when `NODE_ENV=production`
+        (the route is not reachable in production). This is the single seam through which the OTP
+        plaintext leaves the server; `/ops/outbox` redacts it. `404` when no OTP exists for `email`.
+      x-env: dev-only
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string, format: email }
+      responses:
+        '200':
+          description: The latest OTP code for the email.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                additionalProperties: false
+                properties:
+                  code:
+                    type: string
+                    description: The plaintext one-time code (4–8 digits).
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: No OTP for that email, or not available in production.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ═════════════════════════ v1.1 STUBS (additive) ═════════════════════════
+  /interviews:
+    get:
+      tags: [interviews-v1_1]
+      operationId: listInterviewsV1_1
+      summary: '[v1.1 STUB] List interviews'
+      description: Reserved for v1.1 interview scheduling & feedback. Returns 501 in v1.
+      x-status: v1.1-stub
+      responses:
+        '501': { $ref: '#/components/responses/NotImplemented' }
+    post:
+      tags: [interviews-v1_1]
+      operationId: scheduleInterviewV1_1
+      summary: '[v1.1 STUB] Schedule an interview'
+      description: Reserved for v1.1. Returns 501 in v1.
+      x-status: v1.1-stub
+      responses:
+        '501': { $ref: '#/components/responses/NotImplemented' }
+
+  /offers:
+    get:
+      tags: [offers-v1_1]
+      operationId: listOffersV1_1
+      summary: '[v1.1 STUB] List offers'
+      description: Reserved for v1.1 offers & salary gate. Returns 501 in v1.
+      x-status: v1.1-stub
+      responses:
+        '501': { $ref: '#/components/responses/NotImplemented' }
+    post:
+      tags: [offers-v1_1]
+      operationId: issueOfferV1_1
+      summary: '[v1.1 STUB] Issue an offer'
+      description: Reserved for v1.1. Returns 501 in v1.
+      x-status: v1.1-stub
+      responses:
+        '501': { $ref: '#/components/responses/NotImplemented' }
+
+  /social/publish:
+    post:
+      tags: [social-v1_1]
+      operationId: publishSocialV1_1
+      summary: '[v1.1 STUB] Publish a role to social channels'
+      description: |
+        Reserved for v1.1 LinkedIn/X syndication (Marketing persona). The v8 PublishRole screen
+        renders the social row disabled with a "v1.1" badge; this endpoint backs it later.
+        Returns 501 in v1.
+      x-status: v1.1-stub
+      responses:
+        '501': { $ref: '#/components/responses/NotImplemented' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT carrying the persona claim and subject id. The persona drives server-side RBAC
+        (the CAN map). v1 issues only `candidate` and `hr` tokens.
+
+  parameters:
+    RoleId:
+      name: roleId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    CandidateId:
+      name: candidateId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    ApplicationId:
+      name: applicationId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      required: false
+      schema: { type: integer, minimum: 0, default: 0 }
+
+  responses:
+    BadRequest:
+      description: Malformed request or failed validation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Authenticated but the persona lacks the capability (CAN map).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found (or hidden from this principal).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnprocessableEntity:
+      description: Semantically invalid (e.g. illegal lifecycle transition, incomplete profile).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Rate limit exceeded.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotImplemented:
+      description: '[v1.1 STUB] Not implemented in v1.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ServiceUnavailable:
+      description: A configured-optional feature is not available (e.g. Google sign-in not configured).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    # ── primitives ──
+    Id:
+      type: string
+      description: |
+        Opaque stable identifier (kept portable for a future Postgres migration). Clients must
+        treat it as opaque — do not assume it is numeric or sortable.
+      minLength: 1
+      examples: ['r01', 'c02', 'app_7Yk3']
+    Error:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              description: Stable SCREAMING_SNAKE_CASE error code for clients to branch on.
+              examples: ['ALREADY_APPLIED', 'INVALID_TRANSITION', 'FORBIDDEN']
+            message:
+              type: string
+              description: Human-readable explanation. Not for programmatic branching.
+    Timestamp:
+      type: string
+      format: date-time
+
+    # ── personas / auth ──
+    Persona:
+      type: string
+      description: |
+        Principal persona. Enabled staff personas: `hiring_manager` (added enabled in 1.8.0), `hr`,
+        and `finance`; plus the public `candidate`.
+
+        The role-authoring flow (1.8.0): **`hiring_manager`** drafts the JD (AI-from-prompt + manual
+        edit) and submits it to finance for a package decision; it has NO package editing, NO publish,
+        and NO candidate/application/pipeline access. **`finance`** reviews the submitted role
+        READ-ONLY (no JD editing as of 1.8.0) and approves/returns the compensation PACKAGE only.
+        **`hr`** no longer authors JDs — after finance approval it may freely edit the JD/requirements
+        (never the package) and publishes the approved role to the website; it retains the candidate
+        pool / applications / pipeline capabilities. `interviewer` and `marketing` remain v1.1-reserved
+        (present in the CAN map, disabled at login) so enabling them stays additive. All staff sign in
+        through the same `POST /auth/hr/login` endpoint; the persona is resolved from the user record.
+      enum: [candidate, hr, finance, hiring_manager, interviewer, marketing]
+    Principal:
+      type: object
+      required: [persona]
+      properties:
+        persona: { $ref: '#/components/schemas/Persona' }
+        candidateId:
+          $ref: '#/components/schemas/Id'
+          description: Present when persona is `candidate`.
+        userId:
+          $ref: '#/components/schemas/Id'
+          description: Present for staff personas (e.g. `hr`).
+        capabilities:
+          type: array
+          description: The CAN-map capabilities granted to this persona (UI mirrors these).
+          items: { type: string }
+    AuthSession:
+      type: object
+      required: [token, principal]
+      properties:
+        token:
+          type: string
+          description: JWT bearer token.
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        principal: { $ref: '#/components/schemas/Principal' }
+    OtpRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email }
+    OtpRequestResult:
+      type: object
+      required: [sent]
+      properties:
+        sent: { type: boolean }
+        devHint:
+          type: string
+          description: Present only in dev — how to find the code (the outbox), never the code.
+    OtpVerify:
+      type: object
+      required: [email, code]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email }
+        code: { type: string, minLength: 4, maxLength: 8 }
+    HrLogin:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1 }
+    GoogleSignIn:
+      type: object
+      description: The Google ID token (JWT) obtained by the browser from Google Identity Services.
+      required: [idToken]
+      additionalProperties: false
+      properties:
+        idToken: { type: string, minLength: 1 }
+
+    # ── taxonomy & role enums (canonical code values) ──
+    JobFamily:
+      type: string
+      description: |
+        WTW job family — the exact set from the v8 hiring file (`JOB_FAMILIES`). These are frozen
+        as human-readable strings in v1 (there is no v8 code form). Note: renaming a WTW family
+        would be a breaking change; the v1.1 migration path is to introduce a stable taxonomy-code
+        layer (code ↔ display) so future renames stay additive.
+      enum:
+        - Applied Research & Scientific Development
+        - Customer Discovery, Partnerships & Technical Advisory
+        - Design, Human Factors & User Experience
+        - Executive Leadership, Strategy & Venture Creation
+        - Manufacturing, Supply Chain & Deployment Engineering
+        - People, Finance & Innovation Enablement
+        - Productization & Technology Development
+        - Program, Portfolio & R&D Operations
+        - Software, AI & Computational Engineering
+        - Systems, Hardware & Advanced Engineering
+    SubFamily:
+      type: string
+      description: |
+        WTW sub-family — the exact set from `JOB_FAMILIES`. Must belong to the role's `jobFamily`;
+        the server validates the family→sub-family pairing against the frozen taxonomy.
+      enum:
+        - Research & Program Management
+        - Technology Strategy & Architecture
+        - Marketing & Communications Management
+        - Technical Operations & Strategy Management
+        - Technology Consulting Project Management
+        - Product & Visual Design
+        - Executive Management & Strategy
+        - Venture Operations Management
+        - Composites Manufacturing & Fabrication
+        - Inventory & Stores Management
+        - Supply Chain & Procurement Management
+        - Admin & Disbursements
+        - Business & Operations Management
+        - Financial Accounting, Taxation, & Compliance
+        - HR Generalist
+        - Office Administration & Support
+        - Procurement & Vendor Finance Administration
+        - Real Estate & Facilities
+        - Venture Creation & Innovation Leadership
+        - Venture Creation & Technology Incubation
+        - Product Design Engineering
+        - Field Program Management
+        - Innovation Program Management
+        - Product Management
+        - Technical Program Management
+        - Technical Project Management
+        - Computational Modeling & Data Analytics
+        - Data Engineering
+        - Data Operations
+        - Embedded Software Engineering
+        - Generative AI Engineering
+        - Machine Learning & Embedded Intelligence Engineering
+        - Simulation & Graphics Engineering
+        - Software Engineering
+        - Aerospace & Propulsion Engineering
+        - Aircraft Design & Dynamics Engineering
+        - Avionics Engineering
+        - Electro Mechanical Engineering
+        - Electronics Design & Engineering
+        - Flight Mechanics & Aerodynamics Engineering
+        - Flight Testing & UAV Operations
+        - Hardware & Systems Technical Operations
+        - Mechanical & Assembly Engineering
+        - Mechanical Engineering
+        - Mechanical Systems & Structures Engineering
+        - Robotics Engineering
+        - UAV Piloting & Field Operations
+        - Wireless Communications & Cyber-Physical Systems Engineering
+    WorkMode:
+      type: string
+      description: 'Canonical code enum. v8 labels: on_site→"On-site", hybrid→"Hybrid", remote_india→"Remote (India)".'
+      enum: [on_site, hybrid, remote_india]
+    JobType:
+      type: string
+      description: 'Canonical code enum. v8 labels: full_time→"Full-time", contract→"Contract", internship→"Internship · 6 months", fellowship→"Fellowship".'
+      enum: [full_time, contract, internship, fellowship]
+    ExperienceBand:
+      type: string
+      description: 'Role experience band. v8 labels e.g. student_0_1→"Student / 0–1 years", 2_4→"2–4 years".'
+      enum: [student_0_1, 2_4, 3_6, 5_9, 7_plus]
+    RoleStatus:
+      type: string
+      description: |
+        Role lifecycle. v1 uses `draft`, `live`, `paused`, `closed`. `submitted` and `approved`
+        are **reserved for the v1.1 requisition flow** — present in the enum for additivity but
+        never set in v1.
+
+        UI label layer (Sessions B/C): `paused` is a v1 addition not present in the v8
+        prototype — render it with a **"Paused" badge in the amber tone**. A `paused` role is
+        excluded from the public endpoints immediately.
+      enum: [draft, submitted, approved, live, paused, closed]
+    Allocation:
+      type: string
+      description: Where the role is allocated (set at approval). Exact v8 set.
+      enum:
+        - ARTPARK — core team
+        - 'Startup: Niramai (portfolio)'
+        - 'Startup: Sigtuple (portfolio)'
+        - Innovation Project — Healthcare AI
+        - Innovation Project — Advanced Robotics
+    SalaryBand:
+      type: object
+      description: Role compensation band in LPA (INR lakhs/annum). HR-only; excluded from public roles.
+      required: [min, max]
+      properties:
+        min: { type: number, minimum: 0 }
+        max: { type: number, minimum: 0 }
+        label:
+          type: string
+          description: Human-readable band label, e.g. "INR 25–38 LPA".
+
+    # ── roles ──
+    RoleJD:
+      type: object
+      description: Structured JD content from the PostRole form.
+      properties:
+        summary:
+          type: string
+          description: One-line summary (required to publish).
+        about:
+          type: string
+          description: Longer description (3–5 sentences).
+        doing:
+          type: array
+          items: { type: string }
+          description: 'Responsibilities bullets ("What you''ll be doing").'
+        looking:
+          type: array
+          items: { type: string }
+          description: 'Requirements bullets ("What we''re looking for").'
+        nice:
+          type: array
+          items: { type: string }
+          description: Nice-to-have bullets (optional).
+    Role:
+      type: object
+      description: Full role (HR view).
+      required: [id, title, jobFamily, workMode, jobType, experience, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        team: { type: string }
+        location: { type: string, description: 'Free-text city/site, e.g. "Bangalore".' }
+        workMode: { $ref: '#/components/schemas/WorkMode' }
+        jobType: { $ref: '#/components/schemas/JobType' }
+        experience: { $ref: '#/components/schemas/ExperienceBand' }
+        jobFamily: { $ref: '#/components/schemas/JobFamily' }
+        subFamily: { $ref: '#/components/schemas/SubFamily' }
+        status: { $ref: '#/components/schemas/RoleStatus' }
+        allocation: { $ref: '#/components/schemas/Allocation' }
+        tirEntity:
+          type: string
+          description: |
+            The owning TIR's project/entity label (e.g. "BlueForge", "Natheon"), copied from the TIR's
+            user account when the role is created (contract 1.20.0). Displayed on the candidate-facing job
+            card and used to brand candidate emails. Absent for roles with no TIR owner.
+        tirOverview:
+          type: string
+          description: |
+            The owning TIR company's one-line overview (contract 1.22.0), shown on the candidate-facing
+            role so they know which company they're applying to. Absent for roles with no TIR owner.
+        jd: { $ref: '#/components/schemas/RoleJD' }
+        requiredSkills:
+          type: array
+          items: { type: string }
+          description: |
+            Must-have skills for the role (FIT v3 skills dimension — required-weighted). HR may auto-draft
+            these from the JD bullets (LLM) and edits/confirms before publish. Added in contract 1.5.0.
+        niceToHaveSkills:
+          type: array
+          items: { type: string }
+          description: Nice-to-have skills (FIT v3 skills dimension — partial credit). Added in 1.5.0.
+        salaryBand:
+          allOf: [{ $ref: '#/components/schemas/SalaryBand' }]
+          description: |
+            The AUTHORITATIVE compensation band — what finance approved (contract 1.7.0). This is the
+            band the FIT salary dimension reads and what HR/candidates effectively act on. It is set on
+            approval from the round's effective (edited ?? proposed) band; the PROPOSED band lives on the
+            approval round, never here. Before a role's first approval it may be absent or carry HR's
+            initial draft value.
+        latestApproval:
+          allOf: [{ $ref: '#/components/schemas/RoleApprovalSummary' }]
+          description: |
+            Summary of the most recent approval round (contract 1.7.0), embedded so the HR Jobs Posted
+            list + role detail show the approval state and finance comments without a per-row fetch.
+            Absent for a role that was never submitted.
+        needsReapproval:
+          type: boolean
+          description: |
+            True when the role's material fields (title, job family/sub-family, experience band, salary
+            band, JD bullets) have changed since its last approval — i.e. a material edit reverted it to
+            `submitted` and it awaits re-approval (contract 1.7.0). Derived, never client-set.
+        website:
+          type: boolean
+          description: Whether the role is published to the public website.
+        isDemo:
+          type: boolean
+          description: >
+            A demo/sample role (contract 1.23.0). It shows on the public careers site like any live role,
+            but candidates cannot apply to it — the apply path rejects it and the candidate UI disables
+            Apply and shows a "Demo role" badge. Derived from the stored flag, never client-set.
+        applicationsCount: { type: integer, minimum: 0 }
+        matchesCount: { type: integer, minimum: 0 }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    RoleCreate:
+      type: object
+      description: Create payload for a role draft. `title`, `jobFamily`, and `jd.summary` are required to later publish.
+      required: [title, jobFamily, workMode, jobType, experience]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1 }
+        team: { type: string }
+        location: { type: string, default: Bangalore }
+        workMode: { $ref: '#/components/schemas/WorkMode' }
+        jobType: { $ref: '#/components/schemas/JobType' }
+        experience: { $ref: '#/components/schemas/ExperienceBand' }
+        jobFamily: { $ref: '#/components/schemas/JobFamily' }
+        subFamily: { $ref: '#/components/schemas/SubFamily' }
+        jd: { $ref: '#/components/schemas/RoleJD' }
+        requiredSkills:
+          type: array
+          items: { type: string }
+        niceToHaveSkills:
+          type: array
+          items: { type: string }
+        salaryBand: { $ref: '#/components/schemas/SalaryBand' }
+    RoleUpdate:
+      type: object
+      description: Partial update of an editable role.
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1 }
+        team: { type: string }
+        location: { type: string }
+        workMode: { $ref: '#/components/schemas/WorkMode' }
+        jobType: { $ref: '#/components/schemas/JobType' }
+        experience: { $ref: '#/components/schemas/ExperienceBand' }
+        jobFamily: { $ref: '#/components/schemas/JobFamily' }
+        subFamily: { $ref: '#/components/schemas/SubFamily' }
+        jd: { $ref: '#/components/schemas/RoleJD' }
+        requiredSkills:
+          type: array
+          items: { type: string }
+        niceToHaveSkills:
+          type: array
+          items: { type: string }
+        salaryBand: { $ref: '#/components/schemas/SalaryBand' }
+    DraftedSkills:
+      type: object
+      description: |
+        Added in contract 1.5.0. LLM-drafted (or keyword-fallback) skill suggestions for a role, for the
+        PostRole form to pre-fill. `source` is `llm` when the model produced them, `fallback` for the
+        deterministic keyword extraction (no key / LLM error).
+      required: [requiredSkills, niceToHaveSkills, source]
+      properties:
+        requiredSkills:
+          type: array
+          items: { type: string }
+        niceToHaveSkills:
+          type: array
+          items: { type: string }
+        source:
+          type: string
+          enum: [llm, fallback]
+    GeneratedJd:
+      type: object
+      description: |
+        Added in contract 1.7.0 (FIN.3). A complete structured JD drafted by the LLM from a short HR
+        prompt, mapped onto the Role/RoleJD fields for the PostRole form to pre-fill. NEVER auto-saved
+        or auto-submitted (a guardrail) — HR reviews/edits every field, then submits for finance approval
+        as normal.
+
+        Taxonomy safety: `jobFamily`/`subFamily` are validated against the WTW taxonomy; if the model
+        produced an invalid value the server RE-PROMPTS once and, failing that, leaves them ABSENT (never
+        guesses a close-sounding value) and sets `taxonomyNote` so the UI asks HR to pick them.
+
+        `suggestedSalaryBand` is a rough market SUGGESTION only — ARTPARK finance owns the authoritative
+        band (see the approval flow), so the UI must label it as a suggestion, not a budget.
+
+        `source`: `llm` when the model produced the draft; `unavailable` when no key is configured or the
+        LLM errored/timed out — then `jd` is empty and HR fills the form manually (`reason` says why).
+      required: [source, jd]
+      properties:
+        source:
+          type: string
+          enum: [llm, unavailable]
+        model:
+          type: string
+          description: The LLM model id when `source=llm`.
+        title: { type: string }
+        team: { type: string }
+        location: { type: string }
+        workMode: { $ref: '#/components/schemas/WorkMode' }
+        jobType: { $ref: '#/components/schemas/JobType' }
+        experience: { $ref: '#/components/schemas/ExperienceBand' }
+        jobFamily:
+          allOf: [{ $ref: '#/components/schemas/JobFamily' }]
+          description: Absent when the model could not produce a valid taxonomy family (see `taxonomyNote`).
+        subFamily:
+          allOf: [{ $ref: '#/components/schemas/SubFamily' }]
+          description: Absent when the model could not produce a valid taxonomy sub-family.
+        jd: { $ref: '#/components/schemas/RoleJD' }
+        requiredSkills:
+          type: array
+          items: { type: string }
+        niceToHaveSkills:
+          type: array
+          items: { type: string }
+        suggestedSalaryBand:
+          type: object
+          description: 'A rough market SUGGESTION in LPA — finance sets the authoritative band. Not a budget.'
+          required: [min, max]
+          properties:
+            min: { type: number, minimum: 0 }
+            max: { type: number, minimum: 0 }
+        taxonomyNote:
+          type: string
+          description: Present when the job family/sub-family were left blank for HR to pick (invalid model output).
+        reason:
+          type: string
+          description: 'When `source=unavailable`, why: `no_key` | `timeout` | `error` | `invalid_json`.'
+          enum: [no_key, timeout, error, invalid_json]
+    RoleTransition:
+      type: object
+      required: [to]
+      additionalProperties: false
+      properties:
+        to: { $ref: '#/components/schemas/RoleStatus' }
+    PublicRole:
+      type: object
+      description: Public (unauthenticated) role shape — no counts, no salary band.
+      required: [id, title, jobFamily, workMode, jobType, experience]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        team: { type: string }
+        location: { type: string }
+        workMode: { $ref: '#/components/schemas/WorkMode' }
+        jobType: { $ref: '#/components/schemas/JobType' }
+        experience: { $ref: '#/components/schemas/ExperienceBand' }
+        jobFamily: { $ref: '#/components/schemas/JobFamily' }
+        subFamily: { $ref: '#/components/schemas/SubFamily' }
+        tirEntity:
+          type: string
+          description: |
+            The owning TIR's project/entity label (e.g. "BlueForge", "Natheon"), shown on the job card so
+            a candidate sees which project they're applying to (contract 1.20.0). Absent for roles with no
+            TIR owner.
+        tirOverview:
+          type: string
+          description: |
+            The owning TIR company's one-line overview (contract 1.22.0), shown above "About ARTPARK" on
+            the role detail so a candidate knows who the company is. Absent for roles with no TIR owner.
+        isDemo:
+          type: boolean
+          description: >
+            A demo/sample role (contract 1.23.0). Shown on the careers site for demonstration, but not
+            applyable — the candidate UI disables Apply and shows a "Demo role" badge. Absent/false for a
+            normal role.
+        jd: { $ref: '#/components/schemas/RoleJD' }
+        postedAt: { $ref: '#/components/schemas/Timestamp' }
+    PublishRequest:
+      type: object
+      description: |
+        Publish channels. Only `website` is honored in v1. Any social channel set to `true`
+        returns `422` — social publishing is v1.1 (the v8 social row is rendered disabled).
+      required: [website]
+      additionalProperties: false
+      properties:
+        website:
+          type: boolean
+          description: Publish to the ARTPARK website. Must be `true` in v1.
+        social:
+          type: object
+          description: '[v1.1] Social channels — must be absent or all false in v1.'
+          additionalProperties: false
+          properties:
+            linkedin: { type: boolean, default: false }
+            twitter: { type: boolean, default: false }
+    PublishResult:
+      type: object
+      required: [role]
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+        publicUrl:
+          type: string
+          description: Where the role is now live on the public site.
+
+    # ── marketing / syndication (contract 1.17.0) ──
+    MarketingChannel:
+      type: string
+      description: |
+        Added in contract 1.17.0. A syndication channel HR promotes a live role on. v1 supports
+        `linkedin`, `naukri`, `indeed`; posting is manual (HR copies the generated copy into each
+        platform) — no external API is called in v1.
+      enum: [linkedin, naukri, indeed]
+    MarketingCopy:
+      type: object
+      description: |
+        Added in contract 1.17.0. AI-generated (or template) post copy for one channel, plus the public
+        link to share. `source` is `llm` when a model produced it, `template` for the deterministic
+        fallback (no key / timeout / error) — never an error to the user.
+      required: [channel, copy, source, publicUrl]
+      properties:
+        channel: { $ref: '#/components/schemas/MarketingChannel' }
+        copy: { type: string, description: 'The ready-to-post text for this channel.' }
+        source:
+          type: string
+          enum: [llm, template]
+          description: 'Whether the copy came from the LLM or the deterministic template.'
+        publicUrl: { type: string, description: 'The public role link to include in the post.' }
+    MarketingPost:
+      type: object
+      description: |
+        Added in contract 1.17.0. The saved marketing state for one channel of a role: the post copy,
+        whether HR has marked it posted, and (when posted) who marked it + when.
+      required: [channel, copy, posted]
+      properties:
+        channel: { $ref: '#/components/schemas/MarketingChannel' }
+        copy:
+          {
+            type: string,
+            description: 'The saved post copy (may be empty until generated/edited).',
+          }
+        posted: { type: boolean, description: 'True once HR marks it posted on this platform.' }
+        postedById:
+          type: string
+          nullable: true
+          description: 'The HR user who marked it posted, or null.'
+        postedByName:
+          type: string
+          nullable: true
+          description: 'Display name of the HR user who marked it posted, or null.'
+        postedAt:
+          allOf: [{ $ref: '#/components/schemas/Timestamp' }]
+          nullable: true
+          description: 'When it was marked posted, or null.'
+    MarketingPostUpdate:
+      type: object
+      description: 'The body for saving a channel post (contract 1.17.0). The author is the principal.'
+      required: [copy, posted]
+      properties:
+        copy: { type: string, maxLength: 8000, description: 'The post copy to save.' }
+        posted:
+          { type: boolean, description: 'Mark the channel posted (true) or clear it (false).' }
+    RoleMarketing:
+      type: object
+      description: |
+        Added in contract 1.17.0. The syndication state for a live role — the public URL to share plus
+        the saved post state for every channel (a MarketingPost per `MarketingChannel`, defaulting to
+        empty/not-posted for channels HR hasn't touched yet).
+      required: [roleId, roleTitle, publicUrl, posts]
+      properties:
+        roleId: { $ref: '#/components/schemas/Id' }
+        roleTitle: { type: string }
+        publicUrl: { type: string, description: 'The public role link to share.' }
+        posts:
+          type: array
+          description: 'One entry per channel, in channel order.'
+          items: { $ref: '#/components/schemas/MarketingPost' }
+
+    # ── role approval (finance requisition flow, contract 1.7.0) ──
+    ApprovalDecision:
+      type: string
+      description: A finance decision on an approval round.
+      enum: [approved, changes_requested]
+    RoleApprovalRound:
+      type: object
+      description: |
+        One ROUND of the finance approval workflow for a role (contract 1.7.0). A role cycles through
+        many rounds — submit → (return → resubmit)* → approve → (material edit → resubmit)* — and each
+        round is an immutable historical record: its proposed band, submission notes, finance decision,
+        finance comments, and any finance-edited band all survive. This is the compensation-governance
+        ledger; it is queried directly (not reconstructed from `audit_log`).
+
+        Band separation: `proposedBand` is what HR asked for; `editedBand` (present only when finance
+        changed it on approval) is what finance set. Neither is the AUTHORITATIVE band — on approval the
+        effective band (`editedBand ?? proposedBand`) is copied up to `Role.salaryBand`, which is the
+        single authoritative source the FIT salary dimension reads. `materialHash` is the snapshot of the
+        role's material fields captured at approval, powering the re-approval guard.
+      required: [id, roleId, roundNumber, submittedAt, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        roleId: { $ref: '#/components/schemas/Id' }
+        roundNumber: { type: integer, minimum: 1, description: '1-based, monotonic per role.' }
+        status:
+          type: string
+          description: '`pending` while awaiting a finance decision; otherwise `decided`.'
+          enum: [pending, decided]
+        submittedBy:
+          allOf: [{ $ref: '#/components/schemas/Id' }]
+          description: HR user who submitted. Absent when the round was auto-opened by a material-edit revert.
+        submittedAt: { $ref: '#/components/schemas/Timestamp' }
+        proposedBand:
+          allOf: [{ $ref: '#/components/schemas/SalaryBand' }]
+          description: The compensation band HR proposed for this round.
+        submissionNotes:
+          { type: string, description: 'HR context for finance (budget rationale, etc.).' }
+        decision:
+          allOf: [{ $ref: '#/components/schemas/ApprovalDecision' }]
+          description: Finance's decision; absent while the round is pending.
+        decidedBy:
+          allOf: [{ $ref: '#/components/schemas/Id' }]
+          description: Finance user who decided; absent while pending.
+        decidedAt: { $ref: '#/components/schemas/Timestamp' }
+        financeComments:
+          type: string
+          description: Finance's comments. REQUIRED when `decision = changes_requested` (the return reason).
+        editedBand:
+          allOf: [{ $ref: '#/components/schemas/SalaryBand' }]
+          description: The band finance set, present only when it differs from `proposedBand`.
+        materialHash:
+          type: string
+          description: Hash of the role's material fields at approval (for the re-approval guard).
+    RoleApprovalSummary:
+      type: object
+      description: |
+        Compact latest-round view embedded on the `Role` read model (contract 1.7.0), so HR's Jobs Posted
+        list and role detail can show the approval state + finance comments without an extra fetch per row.
+      required: [roundNumber, status]
+      properties:
+        roundNumber: { type: integer, minimum: 1 }
+        status:
+          type: string
+          enum: [pending, decided]
+        decision: { $ref: '#/components/schemas/ApprovalDecision' }
+        financeComments: { type: string }
+        submittedAt: { $ref: '#/components/schemas/Timestamp' }
+        decidedAt: { $ref: '#/components/schemas/Timestamp' }
+    RoleSubmitRequest:
+      type: object
+      description: HR submits a draft role to finance for approval, carrying the proposed package.
+      required: [proposedBand]
+      additionalProperties: false
+      properties:
+        proposedBand: { $ref: '#/components/schemas/SalaryBand' }
+        notes: { type: string, description: 'Optional budget context / rationale for finance.' }
+    RoleApprovalRequest:
+      type: object
+      description: |
+        Finance decides the pending approval round. `changes_requested` REQUIRES `financeComments`
+        (the return reason) and sends the role back to `draft`. `approved` optionally sets `editedBand`
+        (which becomes the authoritative band) and moves the role to `approved`.
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision: { $ref: '#/components/schemas/ApprovalDecision' }
+        financeComments:
+          type: string
+          description: Required when `decision = changes_requested`; optional context when approving.
+        editedBand:
+          allOf: [{ $ref: '#/components/schemas/SalaryBand' }]
+          description: 'On approval only: overrides the proposed band → becomes the authoritative band.'
+    ApprovalQueue:
+      type: object
+      description: |
+        The finance dashboard payload (contract 1.7.0): the pending-approval queue plus recently decided
+        rounds, each joined to a light role descriptor so the finance portal needs no candidate/role
+        fetch. Gated by `review_role` (finance).
+      required: [pending, recent]
+      properties:
+        pending:
+          type: array
+          items: { $ref: '#/components/schemas/ApprovalQueueItem' }
+        recent:
+          type: array
+          items: { $ref: '#/components/schemas/ApprovalQueueItem' }
+    ApprovalQueueItem:
+      type: object
+      description: One approval round joined with the role fields finance needs to triage it.
+      required: [round, role]
+      properties:
+        round: { $ref: '#/components/schemas/RoleApprovalRound' }
+        role:
+          type: object
+          description: A light role descriptor for the queue card (no counts, no candidate data).
+          required: [id, title, jobFamily, workMode, jobType, experience, status]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            title: { type: string }
+            team: { type: string }
+            location: { type: string }
+            workMode: { $ref: '#/components/schemas/WorkMode' }
+            jobType: { $ref: '#/components/schemas/JobType' }
+            experience: { $ref: '#/components/schemas/ExperienceBand' }
+            jobFamily: { $ref: '#/components/schemas/JobFamily' }
+            subFamily: { $ref: '#/components/schemas/SubFamily' }
+            status: { $ref: '#/components/schemas/RoleStatus' }
+            jd: { $ref: '#/components/schemas/RoleJD' }
+            requiredSkills: { type: array, items: { type: string } }
+            niceToHaveSkills: { type: array, items: { type: string } }
+            salaryBand: { $ref: '#/components/schemas/SalaryBand' }
+    RoleReview:
+      type: object
+      description: |
+        Added in contract 1.7.1. The finance-SCOPED review payload — the full role + its approval-round
+        history in one call, for the finance review screen. Returned by `GET /roles/{id}/review` (finance,
+        `review_role`). Contains role + rounds only — NO candidate/application/pipeline data. Finance can
+        read this ONLY for a role that has entered the approval flow (≥1 round); a never-submitted role
+        is 404 for finance (they never get the general HR `GET /roles/{id}`).
+      required: [role, rounds]
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+        rounds:
+          type: array
+          items: { $ref: '#/components/schemas/RoleApprovalRound' }
+
+    # ── candidate profile (canonical go-live shape) ──
+    SearchStatus:
+      type: string
+      description: |
+        Job-search intent. `exploring` is the FIT status nudge bucket (−5) in the v1 scorer;
+        `active`/`open` get no nudge.
+      enum: [active, open, exploring]
+    Affiliation:
+      type: string
+      description: Relationship to the ARTPARK ecosystem.
+      enum: [none, startup, tir, artpark, project]
+    RelocateChoice:
+      type: string
+      enum: [no, bangalore, india]
+    RemotePreference:
+      type: string
+      enum: [onsite, hybrid, remote, flex]
+    NoticePeriod:
+      type: string
+      description: 'Canonical code enum. Scorer maps: immediate→5, "30"→4, longer→3 (v1 FIT).'
+      enum: [immediate, '30', '60', '90', unemployed, student]
+    WorkAuth:
+      type: string
+      enum: [citizen, oci, sponsor]
+    Track:
+      type: string
+      description: Candidate track preference. FIT awards +10 when `artpark` is included.
+      enum: [artpark, startup]
+    ExperienceLevel:
+      type: string
+      enum: [student, 0-1, 2-3, 4-6, 7-10, 10+]
+    Qualification:
+      type: string
+      enum: [ug, pg, phd, mba, other]
+    CompPhilosophy:
+      type: string
+      enum: [salary, equity, mission, cofounder]
+    CtcFirmness:
+      type: string
+      enum: [firm, target, flex]
+    OrgPreference:
+      type: string
+      description: Per org-type preference in the career-preferences matrix.
+      enum: [no, ok, pref]
+    CandidateStatus:
+      type: string
+      description: Lifecycle of the candidate's profile record (distinct from search intent).
+      enum: [draft, live]
+    ParsedResumeExperience:
+      type: object
+      description: One parsed work-experience entry (for the step-4 confirm screen; not persisted).
+      properties:
+        title: { type: string }
+        company: { type: string }
+        dates: { type: string, description: 'Free-text range, e.g. "Jan 2023 – Present".' }
+        description: { type: string }
+    ParsedResumeEducation:
+      type: object
+      description: One parsed education entry (for the step-4 confirm screen; not persisted).
+      properties:
+        degree: { type: string }
+        school: { type: string }
+        years: { type: string, description: 'Free-text range, e.g. "2016 – 2020".' }
+    ParsedResume:
+      type: object
+      description: |
+        Added in contract 1.3.0. The structured result of parsing a resume/profile — what the wizard
+        step-4 confirm screen pre-fills. NEVER auto-saved (invariant #4): the candidate reviews, edits,
+        and approves it, and only the confirmed `PATCH /candidates/me/steps/4` persists anything.
+      properties:
+        experience:
+          type: array
+          items: { $ref: '#/components/schemas/ParsedResumeExperience' }
+        education:
+          type: array
+          items: { $ref: '#/components/schemas/ParsedResumeEducation' }
+        skills:
+          type: array
+          items: { type: string }
+        summary:
+          { type: string, description: 'A short professional summary/tagline candidate line.' }
+        links:
+          type: array
+          description: URLs found in the resume (portfolio, GitHub, LinkedIn, publications).
+          items: { type: string }
+    ParsedResumeResult:
+      type: object
+      description: |
+        Added in contract 1.3.0. A `ParsedResume` plus its provenance. `source`:
+          • `llm`      — the model produced a real parse of THIS file/text; `parsed` reflects it.
+          • `unparsed` — we could NOT read the résumé (no LLM key, an LLM error/timeout, or too little
+            extractable text — e.g. a scanned/image PDF). `parsed` is EMPTY; the UI shows an honest
+            "we couldn't read your résumé — please fill in your details" notice with empty editable
+            sections (never fabricated data). `reason` says why.
+          • `mock`     — a deterministic dev/test fixture (only when `PARSE_MOCK=1` or in tests). NEVER a
+            silent production fallback for a real upload.
+      required: [parsed, source]
+      properties:
+        parsed: { $ref: '#/components/schemas/ParsedResume' }
+        source:
+          type: string
+          enum: [llm, unparsed, mock]
+        model:
+          type: string
+          description: The LLM model id when `source=llm`; omitted otherwise.
+        reason:
+          type: string
+          description: |
+            When `source=unparsed`, why the parse failed — `no_key` | `timeout` | `error` |
+            `invalid_json` | `no_text` (too little extractable text; likely a scanned/image PDF).
+          enum: [no_key, timeout, error, invalid_json, no_text]
+        resumeFile:
+          allOf: [{ $ref: '#/components/schemas/ResumeFile' }]
+          description: |
+            The stored résumé file descriptor (contract 1.13.0), present for a FILE upload (not paste).
+            The raw file is persisted at parse time; the client includes this in the step-4 PATCH so the
+            profile's `resumeFile` points at it. The PARSED fields are still confirmed on screen first
+            (invariant #4) — only the file blob is stored here, never the profile data.
+    ProjectFile:
+      type: object
+      description: |
+        Added in contract 1.3.0. Metadata for a candidate project file uploaded via
+        `POST /candidates/me/projects/upload` (PDF/ZIP/image ≤10MB) and stored server-side. The bytes
+        are fetched from `url`; `id` is the opaque on-disk name, `filename` is display-only.
+      required: [id, filename, contentType, size, url]
+      properties:
+        id: { type: string }
+        filename: { type: string, description: 'Original name, display only (never a path).' }
+        contentType: { type: string }
+        size: { type: integer, description: 'Bytes.' }
+        url: { type: string, description: 'API path to fetch the file.' }
+    ResumeFile:
+      type: object
+      description: |
+        Added in contract 1.13.0. Metadata for a candidate's stored résumé file (PDF/DOC/DOCX). The
+        bytes are fetched from `url` (`GET /candidates/{id}/resume`); `id` is the opaque on-disk name,
+        `filename` is display-only. Present only when a résumé file is on file.
+      required: [id, filename, contentType, size, url]
+      properties:
+        id: { type: string }
+        filename: { type: string, description: 'Original name, display only (never a path).' }
+        contentType: { type: string }
+        size: { type: integer, description: 'Bytes.' }
+        url: { type: string, description: 'API path to fetch the résumé.' }
+    CandidateComment:
+      type: object
+      description: |
+        Added in contract 1.14.0. One internal staff comment (note/feedback) on a candidate's profile.
+        INTERNAL ONLY — never shown to the candidate, never emailed. The author fields are denormalized
+        at write time from the authenticated staff user, so the display never changes retroactively.
+      required: [id, candidateId, authorId, authorName, authorInitials, body, createdAt, canDelete]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        candidateId: { $ref: '#/components/schemas/Id' }
+        authorId: { $ref: '#/components/schemas/Id' }
+        authorName: { type: string, description: 'Display name of the staff author.' }
+        authorInitials: { type: string, description: 'Avatar initials for the author.' }
+        authorColor:
+          type: string
+          nullable: true
+          description: 'Avatar colour for the author, when set.'
+        body: { type: string, description: 'The comment text.' }
+        ratings:
+          allOf: [{ $ref: '#/components/schemas/InterviewRatings' }]
+          nullable: true
+          description: |
+            Added in contract 1.15.0. Optional interview scorecard attached to this note — the five
+            1–5 parameter scores an interviewer records after a shortlisted candidate's interview.
+            Null for a plain text note (e.g. any note before the candidate is shortlisted).
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        canDelete:
+          type: boolean
+          description: 'True when the CALLING principal authored this comment (may delete it).'
+    CreateCandidateComment:
+      type: object
+      description: 'The body for posting a staff comment. The author is the authenticated principal.'
+      required: [body]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: 'The comment text (1–4000 chars).'
+        ratings:
+          allOf: [{ $ref: '#/components/schemas/InterviewRatings' }]
+          nullable: true
+          description: |
+            Optional interview scorecard (contract 1.15.0). When present, all five 1–5 scores must be
+            provided. Intended for a shortlisted candidate's interview feedback; the shortlisted-gate
+            itself is enforced in the UI (the endpoint stays candidate-scoped so notes persist by person).
+    InterviewRatings:
+      type: object
+      description: |
+        Added in contract 1.15.0. An interview scorecard: five parameters an interviewer rates 1–5
+        after meeting a shortlisted candidate. All five are required when a scorecard is submitted.
+      required: [roleFit, skills, communication, collaboration, motivation]
+      properties:
+        roleFit: { type: integer, minimum: 1, maximum: 5, description: 'Fit for the role (1–5).' }
+        skills:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: 'Skills & expertise (1–5).'
+        communication:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: 'Communication (1–5).'
+        collaboration:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: 'Collaboration (1–5).'
+        motivation:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: 'Motivation (1–5).'
+    CandidateProfile:
+      type: object
+      description: |
+        The canonical candidate profile — the JSON serialized at "Make my profile live". Fields
+        map 1:1 to the v8 6-step wizard. This exact shape is snapshotted onto each application
+        (`profile_snapshot`).
+      required: [id, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        status: { $ref: '#/components/schemas/CandidateStatus' }
+        profileVersion:
+          type: integer
+          description: Stamped at go-live; increments on each re-go-live.
+        consent:
+          type: boolean
+          description: DPDP consent captured at profile creation.
+        hideFrom:
+          type: array
+          description: Org identifiers this candidate is hidden from. Enforced server-side on every read.
+          items: { type: string }
+        # Step 1 — personal
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, format: email }
+        linkedin: { type: string }
+        phone: { type: string }
+        searchStatus:
+          description: |
+            Optional. No longer collected by the wizard (removed from step 1 in contract 1.4.0). Retained
+            so seed/import can set it and the HR pool can filter/display it where present. FIT: a missing
+            value applies NO status nudge (0), identical to `active`/`open` — only `exploring` nudges −5,
+            so removing the question does not change scoring for any present value.
+          allOf: [{ $ref: '#/components/schemas/SearchStatus' }]
+        affiliation: { $ref: '#/components/schemas/Affiliation' }
+        # Step 2 — location & work
+        city: { type: string }
+        relocate: { $ref: '#/components/schemas/RelocateChoice' }
+        remote: { $ref: '#/components/schemas/RemotePreference' }
+        workModes:
+          type: array
+          description: |
+            Acceptable work modes (wizard step 2/3). Drives the FIT work-mode dimension, so it is
+            part of the profile snapshot on every application. Mirrors `CandidateSummary.workModes`.
+            Added in contract 1.0.1.
+          items: { $ref: '#/components/schemas/WorkMode' }
+        notice: { $ref: '#/components/schemas/NoticePeriod' }
+        workAuth:
+          description: |
+            Optional. No longer collected by the wizard (removed from step 2 in contract 1.3.0) and
+            never required for go-live, nor a FIT input. Retained so seed/import can still populate it.
+          allOf: [{ $ref: '#/components/schemas/WorkAuth' }]
+        # Step 3 — role preferences
+        tracks:
+          type: array
+          items: { $ref: '#/components/schemas/Track' }
+        categories:
+          type: array
+          items: { type: string }
+        jobTypes:
+          type: array
+          items: { $ref: '#/components/schemas/JobType' }
+        experience: { $ref: '#/components/schemas/ExperienceLevel' }
+        qualification: { $ref: '#/components/schemas/Qualification' }
+        # Derived at go-live from categories/experience via the taxonomy
+        jobFamilies:
+          type: array
+          description: Derived from preferences at go-live; used by FIT.
+          items: { $ref: '#/components/schemas/JobFamily' }
+        subFamilies:
+          type: array
+          items: { $ref: '#/components/schemas/SubFamily' }
+        # Step 4 — experience (parsed; confirmed on screen, never auto-submitted)
+        expPath:
+          type: string
+          enum: [upload, linkedin]
+        resumeUploaded: { type: boolean }
+        resumeFile:
+          allOf: [{ $ref: '#/components/schemas/ResumeFile' }]
+          description: |
+            The stored résumé file, when one is on file (contract 1.13.0). Set when a candidate uploads
+            a résumé, or by the cohort backfill. Fetch the bytes via `GET /candidates/{id}/resume`.
+        skills:
+          type: array
+          items: { type: string }
+          description: |
+            The candidate's confirmed skills (persisted by the step-4 PATCH). A FIT v3 skills-dimension
+            input (matched against the role's requiredSkills/niceToHaveSkills). Made explicit on
+            CandidateProfile in contract 1.5.0 — it was already persisted (the server appended it) and
+            surfaced on CandidateSummary, but not declared on the profile.
+        # Structured work history / education captured from the résumé/LinkedIn parse after the
+        # candidate confirms it on screen (PRE.3, contract 1.3.0). Optional; the parse pre-fills these
+        # and the candidate edits/approves before the step-4 PATCH persists them. Shown on the profile
+        # preview + HR's read-only view. NOTE: named `workHistory` (not `experience`) because
+        # `experience` above is already the step-3 ExperienceLevel band.
+        workHistory:
+          type: array
+          items: { $ref: '#/components/schemas/ParsedResumeExperience' }
+        education:
+          type: array
+          items: { $ref: '#/components/schemas/ParsedResumeEducation' }
+        resumeSummary:
+          type: string
+          description: A one-line professional summary from the parse (distinct from step-6 tagline).
+        # Step 5 — career preferences
+        orgMatrix:
+          type: object
+          additionalProperties: false
+          description: |
+            Optional. No longer collected by the wizard (removed from step 5 in contract 1.4.0) and no
+            longer required for go-live. It was the cultureFit heuristic's only input — a wizard profile
+            WITHOUT an orgMatrix now gets a NEUTRAL cultureFit (55), not a fabricated score. Retained so
+            seed/import can populate it (seeded candidates keep their computed cultureFit, so HR demo
+            rankings stay varied). Culture differentiation for new wizard candidates is intentionally
+            reduced until a replacement signal lands (v1.1).
+          properties:
+            nonprofit: { $ref: '#/components/schemas/OrgPreference' }
+            early: { $ref: '#/components/schemas/OrgPreference' }
+            growth: { $ref: '#/components/schemas/OrgPreference' }
+            enterprise: { $ref: '#/components/schemas/OrgPreference' }
+            academic: { $ref: '#/components/schemas/OrgPreference' }
+        compPhilosophy:
+          description: |
+            Optional. No longer collected by the wizard (removed from step 5 in contract 1.3.0) and
+            never required for go-live. The cultureFit heuristic no longer reads it. Retained so
+            seed/import can still populate it.
+          allOf: [{ $ref: '#/components/schemas/CompPhilosophy' }]
+        currentCtc:
+          type: number
+          description: Current CTC in LPA. Optional; not shown to HR initially.
+        expectedCtc:
+          type: number
+          description: Expected CTC in LPA. Drives the FIT salary dimension.
+        ctcFirm:
+          description: |
+            Optional. No longer collected by the wizard (removed from step 5 in contract 1.4.0) and
+            never required for go-live, nor a FIT input. Retained so seed/import can still populate it.
+          allOf: [{ $ref: '#/components/schemas/CtcFirmness' }]
+        stipendOk:
+          type: string
+          enum: [yes, no, depends]
+        # Step 6 — about you
+        tagline: { type: string, maxLength: 80 }
+        looking: { type: string }
+        proud: { type: string }
+        # Optional "Add your project" (PRE.6, contract 1.3.0): public links + uploaded files, shown on
+        # the profile preview + HR's read-only view. Files are uploaded first via
+        # POST /candidates/me/projects/upload, then their metadata is saved here by the step-6 PATCH.
+        projectLinks:
+          type: array
+          items: { type: string, description: 'A public project URL.' }
+        projectFiles:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectFile' }
+        # Culture (pre-computed marker used by FIT culture dimension)
+        cultureTags:
+          type: array
+          items: { type: string }
+        cultureFit:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 0–100 culture score; FIT scales it ×15/100 for the culture dimension.
+        environments:
+          type: array
+          items: { type: string }
+          description: |
+            Added in contract 1.9.0. Which environments the candidate has worked in — the direct
+            answers to the applicant form's "Which environments have you worked in?" (Startup,
+            Deep-Tech, Research, Corporate, Manufacturing, Consulting, Government, NGO, or free-text
+            Other). FIT v3 `environment_background` (deterministic) input. Free-form strings, not an
+            enum, so an unexpected form value is preserved rather than rejected.
+        ecosystemExposure:
+          type: array
+          items: { type: string }
+          description: |
+            Added in contract 1.9.0. Ecosystem organisations the candidate has worked with — the
+            answers to "Have you worked with any of the following?" (Startup Incubator, Venture
+            Builder, Technology Park, Research Institute, University Ecosystem, Innovation Hub, or
+            None). The Tier-A signal for FIT v3 `environment_background`. Free-form strings.
+        essays:
+          type: array
+          description: |
+            Added in contract 1.9.0. Substantial free-text answers the candidate wrote — e.g. the
+            applicant form's essay questions (OKR/performance-framework experience, end-to-end hiring
+            experience, the "why choose you" essay). For an IMPORTED cohort with no fetchable résumé
+            these essays are the primary reading material for the AI-evidence layer AND the candidate
+            signals extractor. Each entry is a { question, answer } pair; order is preserved.
+          items:
+            type: object
+            required: [question, answer]
+            additionalProperties: false
+            properties:
+              question: { type: string }
+              answer: { type: string }
+        provenance:
+          $ref: '#/components/schemas/CandidateProvenance'
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    CandidateProvenance:
+      type: object
+      description: |
+        Added in contract 1.9.0. HOW a candidate record came to exist, when it was NOT a platform
+        self-registration. Present ONLY on imported candidates. Models the honest legal position: these
+        people applied via an external Google Form for one specific role and attested accuracy — they
+        did NOT give platform consent to be processed/discovered/emailed. The server ENFORCES the
+        consequences: `notificationsOptOut` suppresses ALL automated candidate email, and an
+        import-scoped candidate is kept OUT of the general pool + other-role suggested-matches (their
+        processing scope is `importRole` only) until someone converts them properly.
+      required: [source, lawfulBasis, platformConsent]
+      additionalProperties: false
+      properties:
+        source:
+          type: string
+          enum: [google_form_import]
+          description: How the record was created (the only import source in v1).
+        importedAt: { $ref: '#/components/schemas/Timestamp' }
+        importRole:
+          $ref: '#/components/schemas/Id'
+          description: The role id the applicant applied to — the ONLY role they are in-scope for.
+        lawfulBasis:
+          type: string
+          description: |
+            The lawful basis for holding this data — e.g. `submitted_application_for_this_role`.
+            Deliberately NOT "consent": the form's declaration was an accuracy attestation, not consent
+            to process on our platform.
+        platformConsent:
+          type: boolean
+          description: Whether the candidate gave platform consent. FALSE for a Google-Form import.
+        consentNote:
+          type: string
+          description: A human-readable note on exactly what was (and wasn't) agreed to.
+        notificationsOptOut:
+          type: boolean
+          description: |
+            When true, the server sends NO automated email to this candidate (confirmations, status,
+            decisions). Enforced in the notification bus, not just recorded. HR may still contact them
+            manually / outside the platform.
+    CandidateDraftCreate:
+      type: object
+      required: [consent]
+      additionalProperties: false
+      properties:
+        consent:
+          type: boolean
+          description: Must be true — DPDP consent at profile creation.
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, format: email }
+    CandidateStepPatch:
+      type: object
+      description: |
+        Partial profile fields for one wizard step. Accepts any subset of the writable
+        `CandidateProfile` fields for that step; the server validates per-step. Parsed
+        resume/LinkedIn data may be included but is only persisted after on-screen confirm.
+      additionalProperties: true
+    CandidateSummary:
+      type: object
+      description: Pool card / HR-facing summary (never exposes another candidate to a candidate).
+      required: [id, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        status: { $ref: '#/components/schemas/CandidateStatus' }
+        name: { type: string }
+        initials: { type: string }
+        tagline: { type: string }
+        location: { type: string }
+        notice: { $ref: '#/components/schemas/NoticePeriod' }
+        experience: { $ref: '#/components/schemas/ExperienceLevel' }
+        searchStatus: { $ref: '#/components/schemas/SearchStatus' }
+        jobFamilies:
+          type: array
+          items: { $ref: '#/components/schemas/JobFamily' }
+        subFamilies:
+          type: array
+          items: { $ref: '#/components/schemas/SubFamily' }
+        workModes:
+          type: array
+          items: { $ref: '#/components/schemas/WorkMode' }
+        tracks:
+          type: array
+          items: { $ref: '#/components/schemas/Track' }
+        skills:
+          type: array
+          items: { type: string }
+        cultureTags:
+          type: array
+          items: { type: string }
+
+    # ── FIT ──
+    FitDimension:
+      type: object
+      description: |
+        One scored dimension. `dimension` is the canonical dimension key; `earned`/`max` are
+        points; `reason` is a human-readable sentence generated by the FIT service. The first 9 keys
+        are the v1 dimensions. The FIT v3 dimensions (1.5.0 + 1.9.0): deterministic —
+        `skills`/`practical_fit`/`environment_background`/`family_tags`/`profile_signal` (55 pts);
+        AI-evidence — `work_relevance`/`project_impact`/`culture_environment`/`education_relevance`
+        (45 pts, emitted as pending `earned:0` on a provisional score, filled once the AI layer
+        completes). `practical_fit` was renamed from `logistics` in 1.9.0; `environment_background`
+        (deterministic) + `culture_environment` (AI) are the two halves of the culture-as-evidence
+        dimension (15 pts total). `logistics` is retained in the enum for historical stored breakdowns.
+      required: [dimension, earned, max, reason]
+      properties:
+        dimension:
+          type: string
+          enum:
+            - job_family
+            - sub_family
+            - track
+            - work_mode
+            - experience
+            - salary
+            - culture
+            - notice
+            - location
+            - skills
+            - logistics
+            - practical_fit
+            - environment_background
+            - family_tags
+            - profile_signal
+            - work_relevance
+            - project_impact
+            - culture_environment
+            - education_relevance
+        earned: { type: number }
+        max: { type: number }
+        reason: { type: string }
+    FitBreakdown:
+      type: object
+      description: |
+        A complete FIT result — exactly what the UI renders (it never recomputes). `matched`
+        is `score >= 70`.
+      required: [score, matched, version, breakdown]
+      properties:
+        score: { type: integer, minimum: 0, maximum: 100 }
+        matched: { type: boolean }
+        version:
+          type: string
+          description: Scoring config version (e.g. "fit-v1").
+        breakdown:
+          type: array
+          items: { $ref: '#/components/schemas/FitDimension' }
+        topReasons:
+          type: array
+          description: '"Why this matches you" — the highest-signal reasons for chips/summaries.'
+          items: { type: string }
+        profileIncomplete:
+          type: boolean
+          description: |
+            Added in contract 1.0.3. `true` when the application has no scorable profile (a legacy
+            name+email application from before CS3.5 made a live profile mandatory to apply), so
+            `score`/`matched` are placeholders, not a computed result. HR views MUST render these as
+            "profile incomplete" rather than a genuine low FIT score. No NEW application can be
+            created in this state (applying now always uses the caller's live profile);
+            absent/`false` for a normally-scored application.
+    FitConfig:
+      type: object
+      description: |
+        The frozen v1 FIT config (read-only). Dimension maxima total 100; the `matched`
+        threshold is 70. Salary/culture/notice/location logic and the `exploring` nudge are the
+        v8 `computeMatch()` rules (v8 wins; documented in the FIT spec, finalized in task 2.A.1).
+      required: [version, matchedThreshold, dimensions]
+      properties:
+        version: { type: string }
+        matchedThreshold: { type: integer, examples: [70] }
+        dimensions:
+          type: array
+          items:
+            type: object
+            required: [dimension, max]
+            properties:
+              dimension: { type: string }
+              max: { type: number }
+              notes: { type: string }
+
+    # ── applications ──
+    ApplicationStatus:
+      type: string
+      description: |
+        HR-facing application status. FIT never sets these — human decision only. `hired` (added in
+        contract 1.4.0) is a real TERMINAL status: like `rejected` it ends the pipeline. Legal
+        transitions: `shortlisted → hired`; `hired` and `rejected` are terminal (no transition out).
+        The decision PATCH and a pipeline move to the `hired` stage go through the SAME transition path,
+        so status and stage always move together and the hired email fires exactly once.
+      enum: [new, reviewed, shortlisted, rejected, hired]
+    ScoringStatus:
+      type: string
+      description: |
+        Added in contract 1.6.0. The lifecycle of an application's FIT score — a SYSTEM-OWNED axis,
+        orthogonal to `ApplicationStatus`. **No API path lets a human set it**; only the server writes it.
+        Distinct from `FitBreakdown.profileIncomplete` (which means *there is no profile to score* — a
+        legacy pre-profile application): `provisional` means *scoring is in flight*, not that scoring is
+        impossible.
+
+        - `complete` — the FIT score is final. Every fit-v1 application is `complete` at create (v1 scoring
+          is synchronous). The default until a role is scored under fit-v3.
+        - `provisional` — only a fit-v3 application: the deterministic layer (≤60 pts) is stored, the
+          AI-evidence layer (up to +40) is being computed in the background. HR views MUST render this as
+          "AI scoring in progress" over the deterministic subtotal — NEVER a `Matched` chip, never a weak
+          `/100` score. An HR decision on a provisional application is legal; the score updates later but
+          the decision stands.
+        - `failed` — a fit-v3 application whose AI-evidence layer exhausted its retries (transient provider
+          outage). The deterministic score stands; HR views render "AI evaluation unavailable — score based
+          on profile facts", never a `Matched` chip. Recoverable only by an ops re-drive (not via the API).
+      enum: [provisional, complete, failed]
+    PipelineStage:
+      type: string
+      description: |
+        Pipeline stage. v1 uses `applied`, `shortlisted`, `interviewing`, `rejected`, `hired`. Stage and
+        `ApplicationStatus` are two views of the same row, kept in sync by both the decision
+        and the pipeline-move endpoints. The v1 stage↔status bijection:
+
+        | stage          | application status      | email fired          |
+        |----------------|-------------------------|----------------------|
+        | `applied`      | `new` or `reviewed`     | — (confirm at create) |
+        | `shortlisted`  | `shortlisted`           | shortlisted           |
+        | `interviewing` | `shortlisted`           | — (no email in v1)    |
+        | `rejected`     | `rejected`              | rejection             |
+        | `hired`        | `hired`                 | hired (added 1.4.0)   |
+
+        As of 1.4.0 the `hired` stage maps to the `hired` STATUS (not `shortlisted`) and fires the
+        hired email — status and stage move together atomically, whether the move comes via the
+        decision PATCH or a pipeline drag. `hired` is only reachable from `shortlisted` (a move from
+        any other status is rejected 422). As of 1.16.0 `interviewing` is ACTIVE: a shortlisted
+        application moves there via `POST /applications/{id}/interview-invite` (the HR-facing STATUS
+        stays `shortlisted` — it's a stage progression, no email in v1). The remaining stages
+        (`requested`, `feedback_pending`, `salary`, `offer`) are **reserved for v1.1** and rejected 422.
+      enum:
+        [
+          applied,
+          requested,
+          interviewing,
+          feedback_pending,
+          shortlisted,
+          salary,
+          offer,
+          hired,
+          rejected,
+        ]
+    Application:
+      type: object
+      description: |
+        An application. On create the server snapshots the profile and FIT — `profileSnapshot`,
+        `fit`, and `scoringVersion` are immutable after creation (invariant).
+      required: [id, roleId, candidateId, status, scoringStatus, fit, scoringVersion, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        roleId: { $ref: '#/components/schemas/Id' }
+        candidateId: { $ref: '#/components/schemas/Id' }
+        status:
+          allOf:
+            - $ref: '#/components/schemas/ApplicationStatus'
+          description: |
+            Created as `new`. Only HR advances it (via the decision endpoint); `new` is never
+            HR-settable.
+        scoringStatus:
+          allOf:
+            - $ref: '#/components/schemas/ScoringStatus'
+          description: |
+            Added in contract 1.6.0. System-owned FIT-scoring lifecycle (`complete` for every fit-v1
+            application; `provisional`/`failed` only under fit-v3). NEVER client-settable. Orthogonal to
+            `status` and distinct from `fit.profileIncomplete`. HR views MUST NOT show a `Matched` chip
+            while this is `provisional` or `failed`.
+        stage:
+          allOf:
+            - $ref: '#/components/schemas/PipelineStage'
+          description: Pipeline stage; created as `applied`. Kept in sync with `status` (see PipelineStage).
+        whyMessage:
+          type: string
+          description: Optional candidate note ("why you applied").
+        fit: { $ref: '#/components/schemas/FitBreakdown' }
+        scoringVersion:
+          type: string
+          description: FIT config version stamped at create time (matches `fit.version`).
+        profileSnapshot:
+          allOf:
+            - $ref: '#/components/schemas/CandidateProfile'
+          description: |
+            Immutable snapshot of the profile at apply time. HR reads candidate CTC
+            (`expectedCtc`/`currentCtc`) from here for the CandidateModal — it is deliberately
+            absent from the redacted `CandidateSummary`.
+        flags:
+          type: array
+          description: >
+            Added in contract 1.11.0. Evidence-backed CONTEXT flags for HR (salary/mode/location/
+            experience mismatches, tenure/notice cautions, data-quality notes). Flags NEVER affect the
+            FIT score — the 11 dimensions stay pure evidence-of-fit. Each flag cites its evidence (the
+            actual number or a quote) and is phrased "worth exploring in interview", never a verdict.
+            Computed server-side, deterministic per application snapshot; the one AI flag (résumé
+            contradicts claims) is guardrailed like candidate-signals.
+          items: { $ref: '#/components/schemas/CandidateFlag' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    CandidateFlag:
+      type: object
+      description: One evidence-backed context flag on an application (never affects the FIT score).
+      required: [kind, tier, title, detail]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          description: Stable flag identifier (for dedup/dismiss/telemetry).
+          enum:
+            - ctc_above_band_blocker
+            - ctc_above_band_caution
+            - ctc_unknown
+            - current_ctc_above_expected
+            - cannot_work_mode
+            - location_mismatch
+            - experience_below_band
+            - experience_overqualified
+            - long_notice
+            - short_tenure
+            - seniority_regression
+            - no_resume
+            - scoring_incomplete
+            - industry_switch
+            - duplicate_application
+            - resume_contradicts_claims
+        tier:
+          type: string
+          description: Severity tier. blocker demotes in suggested-match ordering; caution/context never do.
+          enum: [blocker, caution, context]
+        title:
+          type: string
+          description: One-line label, e.g. "Salary demand well above band".
+        detail:
+          type: string
+          description: The one-line reason, phrased "worth exploring", stating the evidence.
+        evidence:
+          type: string
+          description: The actual number or verbatim quote the flag is based on.
+    ApplicationWithCandidate:
+      description: An application plus the pool summary of its candidate (for HR lists/modals).
+      allOf:
+        - $ref: '#/components/schemas/Application'
+        - type: object
+          properties:
+            candidate: { $ref: '#/components/schemas/CandidateSummary' }
+    ApplicationCreate:
+      type: object
+      required: [roleId]
+      additionalProperties: false
+      properties:
+        roleId: { $ref: '#/components/schemas/Id' }
+        whyMessage: { type: string }
+    ApplicationDecision:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          description: |
+            The HR decision. `shortlisted`/`rejected`/`hired` fire the automated candidate email.
+            `hired` (1.4.0) is only legal from `shortlisted`; `hired`/`rejected` are terminal.
+          enum: [reviewed, shortlisted, rejected, hired]
+        note:
+          type: string
+          description: Optional internal note (audited, not emailed).
+
+    # ── fit-matched views ──
+    MatchedRole:
+      description: A live role with the calling candidate's FIT against it (candidate Browse).
+      allOf:
+        - $ref: '#/components/schemas/PublicRole'
+        - type: object
+          required: [fit]
+          properties:
+            fit: { $ref: '#/components/schemas/FitBreakdown' }
+    SuggestedMatch:
+      type: object
+      description: >
+        A pool candidate suggested for a role (HR), with their fit-v3 FIT and its scoring status. Ranked
+        top-N by FIT among non-applied, non-hidden pool candidates (the same v3 scorer + threshold as the
+        applications list). `scoringStatus: provisional` means only the deterministic layer has scored so
+        far (the AI layer completes in the background); such a row is NOT eligible for the Matched chip
+        until it is `complete`.
+      required: [candidate, fit]
+      properties:
+        candidate: { $ref: '#/components/schemas/CandidateSummary' }
+        fit: { $ref: '#/components/schemas/FitBreakdown' }
+        scoringStatus:
+          $ref: '#/components/schemas/ScoringStatus'
+          description: complete = real /100 (AI landed); provisional = deterministic only, AI pending.
+        flags:
+          type: array
+          description: >
+            Added in contract 1.11.0. The deterministic CONTEXT flags for this candidate-role pair (same
+            engine as Application.flags). In suggested-matches, a candidate with a `blocker` flag is
+            demoted below the clean candidates into a "Strong fit, but…" group — never hidden, and the
+            reason is shown. Flags never affect the FIT score.
+          items: { $ref: '#/components/schemas/CandidateFlag' }
+        group:
+          type: string
+          description: >
+            Added in contract 1.11.0. Which display group this candidate falls in — `clean` (no blocker)
+            first, then `flagged` ("Strong fit, but…"). Nothing is hidden; the flag reason is shown.
+          enum: [clean, flagged]
+    CandidateNarrative:
+      type: object
+      description: |
+        Added in contract 1.1.0. A short recruiter-facing narrative of why a candidate fits a role,
+        for the CandidateModal "AI summary". DECORATIVE — never affects FIT scores or ranking. `source`
+        distinguishes a real LLM generation from the deterministic template fallback (used when the key
+        is missing or the provider errored/timed out), so the UI can label AI output honestly.
+      required: [narrative, source]
+      properties:
+        narrative:
+          type: string
+          description: The 3–4 sentence narrative (or the one-line template rationale on fallback).
+        source:
+          type: string
+          description: '`llm` = generated by the model; `template` = deterministic fallback (no LLM).'
+          enum: [llm, template]
+        model:
+          type: string
+          description: The LLM model id used, when `source` is `llm` (e.g. "google/gemini-2.0-flash-lite-001").
+        cached:
+          type: boolean
+          description: True when served from the narrative cache rather than freshly generated.
+    CandidateSignal:
+      type: object
+      description: |
+        Added in contract 1.9.0. One evidence-backed observation about a candidate, for the HR Signals
+        panel. NOT part of the FIT score and never a verdict — phrased as something to explore in an
+        interview. `kind` groups it; `observation` is the neutral phrasing; `evidence` is the quote or
+        factual basis it cites; `sourceLabel` says where the evidence came from (e.g. "Work history",
+        "Essay", "HR-supplied LinkedIn text"). The model must NEVER infer protected characteristics.
+      required: [kind, observation, evidence, sourceLabel]
+      properties:
+        kind:
+          type: string
+          enum: [tenure, ownership, coachability, domain]
+          description: |
+            `tenure` = tenure pattern / number of moves (neutral, exploratory); `ownership` =
+            founded/launched/scaled initiative signals (positive); `coachability` = learning
+            orientation / response to feedback / ownership-vs-blame language from free text; `domain`
+            = industry switches and progression trajectory.
+        observation:
+          type: string
+          description: The neutral, exploratory phrasing ("worth asking about…"), never a judgement.
+        evidence:
+          type: string
+          description: The verbatim quote or the concise factual basis (e.g. "4 roles in 5 years").
+        sourceLabel:
+          type: string
+          description: Where the evidence came from — "Work history", "Essay", "HR-supplied LinkedIn text".
+    CandidateSignals:
+      type: object
+      description: |
+        Added in contract 1.9.0. The candidate signals for the HR Signals panel — insights BEYOND the
+        FIT score, deliberately not part of it. DELIBERATELY NOT scored, never auto-rejecting; each
+        signal cites evidence and is exploratory. `source` distinguishes a real LLM analysis from the
+        empty fallback used when the LLM is unavailable/errors (so the UI labels output honestly).
+        `usedLinkedinText` is true when the run analysed HR-pasted LinkedIn content (and was not cached).
+      required: [signals, source]
+      properties:
+        signals:
+          type: array
+          items: { $ref: '#/components/schemas/CandidateSignal' }
+          description: The observations (possibly empty — an empty set is a valid, honest result).
+        source:
+          type: string
+          enum: [llm, unavailable]
+          description: '`llm` = analysed by the model; `unavailable` = empty fallback (no LLM / error).'
+        model:
+          type: string
+          description: The LLM model id used, when `source` is `llm`.
+        cached:
+          type: boolean
+          description: True when served from the signals cache (never true for a LinkedIn-text run).
+        usedLinkedinText:
+          type: boolean
+          description: True when the analysis included HR-pasted LinkedIn content.
+
+    # ── pipeline ──
+    PipelineColumn:
+      type: object
+      required: [stage, count, items]
+      properties:
+        stage: { $ref: '#/components/schemas/PipelineStage' }
+        count: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ApplicationWithCandidate' }
+    PipelineBoard:
+      type: object
+      required: [roleId, columns]
+      properties:
+        roleId: { $ref: '#/components/schemas/Id' }
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/PipelineColumn' }
+    PipelineMove:
+      type: object
+      required: [toStage]
+      additionalProperties: false
+      properties:
+        toStage: { $ref: '#/components/schemas/PipelineStage' }
+
+    InterviewSettings:
+      type: object
+      description: |
+        Added in contract 1.16.0. Org-level interview-scheduling settings: the Calendly (or other)
+        `schedulingUrl` HR shares with shortlisted candidates, plus an optional default message. Both
+        default to an empty string when unset.
+      required: [schedulingUrl, message]
+      properties:
+        schedulingUrl:
+          type: string
+          description: 'The scheduling link (e.g. a Calendly URL). Empty string when unset.'
+        message:
+          type: string
+          description: 'Optional default note shown/attached when sharing the link. Empty when unset.'
+
+    # ── ops ──
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, examples: [ok] }
+        version: { type: string }
+    DashboardStats:
+      type: object
+      description: Aggregate stats for the HR Dashboard tiles.
+      required: [jobsLive, totalApplications, matchedApplications]
+      properties:
+        jobsLive: { type: integer, minimum: 0 }
+        totalApplications: { type: integer, minimum: 0 }
+        matchedApplications:
+          type: integer
+          minimum: 0
+          description: Applications whose FIT score is ≥ 70.
+        medianTimeToHireDays:
+          type: [integer, 'null']
+          minimum: 0
+          description: Median time-to-hire over the trailing window; null before there is data.
+    FunnelStageCount:
+      type: object
+      description: How many applications reached a given pipeline stage in the window.
+      required: [stage, reached]
+      properties:
+        stage: { $ref: '#/components/schemas/PipelineStage' }
+        reached:
+          type: integer
+          minimum: 0
+          description: Applications that reached this stage at least once in the window.
+    FunnelAnalytics:
+      type: object
+      description: Hiring-funnel analytics derived from audit_log over a trailing window.
+      required: [windowDays, totalApplications, stages, medianTimeToHireDays]
+      properties:
+        windowDays: { type: integer, minimum: 1 }
+        totalApplications:
+          type: integer
+          minimum: 0
+          description: Applications created in the window (funnel entry count).
+        stages:
+          type: array
+          description: Per-stage reached-counts (v1 stages only), applied→…→hired/rejected order.
+          items: { $ref: '#/components/schemas/FunnelStageCount' }
+        medianTimeToHireDays:
+          type: [integer, 'null']
+          minimum: 0
+          description: Median create→hired days over the window; null before any hire.
+    OutboxMessage:
+      type: object
+      description: A mock-mailer message (OTP or automated status email), for the dev outbox viewer.
+      required: [id, to, subject, kind, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        to: { type: string, format: email }
+        subject: { type: string }
+        body: { type: string }
+        kind:
+          type: string
+          description: |
+            The message kind. `otp`/`application_confirm`/`shortlisted`/`rejection`/`hired` are
+            candidate-facing. `role_submitted` (to finance), `role_approved`/`role_returned` (to HR)
+            are the FIN.5 finance-workflow STAFF notifications — not candidate emails, so their bodies
+            carry no candidate data. `application_received` is the TIR-workflow STAFF notification to the
+            role's owner (TIR/hiring manager) when a new candidate applies — also not a candidate email.
+          enum:
+            [
+              otp,
+              application_confirm,
+              shortlisted,
+              rejection,
+              hired,
+              role_submitted,
+              role_approved,
+              role_returned,
+              application_received,
+            ]
+        createdAt: { $ref: '#/components/schemas/Timestamp' }

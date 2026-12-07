@@ -1,0 +1,55 @@
+/* ARTPARK OS design system — brand tokens + the v8 component classes (.btn, .badge, .hero-bg,
+   .font-display, .nav-active, .line-clamp-*, …). Imported once here so every screen inherits it.
+   Do NOT redefine those classes locally; @artpark/ui is the single source (ported verbatim from v8). */
+@import '@artpark/ui/styles.css';
+
+/* Tailwind utilities layered on top of the design system, so app markup can use the preset's
+   brand colours (text-art-blue, bg-tone-purple-bg, …) alongside the ported component classes. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: 'Open Sans', system-ui, sans-serif;
+  color: var(--text);
+  background: var(--art-white);
+}
+
+/* Skip-to-content link (a11y M3): visually hidden until focused, then pinned top-left. */
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 2px;
+  background: var(--art-blue);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  transition: top 0.15s ease;
+}
+.skip-link:focus {
+  top: 8px;
+}
+
+/* Respect reduced-motion (a11y M4): neutralise smooth-scroll + transitions/animations. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

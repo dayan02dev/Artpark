@@ -1,0 +1,24 @@
+{
+  "name": "@artpark/shared-types",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Types mirroring docs/openapi.yaml + WTW taxonomy constants (content: task 0.A.3)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "test": "vitest run",
+    "gen:types": "openapi-typescript ../../docs/openapi.yaml -o src/generated/openapi.ts",
+    "gen:types:check": "openapi-typescript ../../docs/openapi.yaml -o /tmp/artpark-openapi-check.ts && diff -u src/generated/openapi.ts /tmp/artpark-openapi-check.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0"
+  }
+}

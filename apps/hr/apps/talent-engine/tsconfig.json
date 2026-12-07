@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "@testing-library/jest-dom"],
+    // This is a Vite-bundled SPA, not a Node ESM package — use bundler resolution so relative
+    // imports are extensionless (base config is NodeNext for the published workspace packages).
+    "module": "ESNext",
+    "moduleResolution": "bundler"
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "vite.config.ts",
+    "vitest.setup.ts",
+    "tailwind.config.ts"
+  ],
+  "exclude": ["dist", "node_modules"]
+}

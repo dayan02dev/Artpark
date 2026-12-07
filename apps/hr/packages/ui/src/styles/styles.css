@@ -1,0 +1,317 @@
+/* ARTPARK OS design system — ported VERBATIM from
+   docs/prototypes/ARTPARK_Talent_Engine_Demo_v8.html (<style> block, lines 27–184).
+   Do not hand-edit hex values; v8 is the spec. */
+
+/* Open Sans — was a <link> in the v8 prototype; declared here so apps get it by
+   importing this stylesheet once. Trebuchet MS uses a system fallback stack (no webfont), per v8. */
+@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap');
+
+/* ARTPARK Brand colors — canonical (ARTPARK-Portal-Design-Guidelines) */
+:root {
+  --art-blue: #3213b7;
+  --art-blue-deep: #1f0a8a;
+  --art-light: #aafcf0;
+  --art-black: #242424;
+  --art-white: #ffffff;
+  --art-violet: #6b5cff;
+  --art-coral: #ff5a5f;
+  --art-amber: #ffb703;
+  --art-amber-muted: #b7a06a;
+  --art-green: #2f6f62;
+  --red-text: #c0392b;
+  --text: #242424;
+  --text-muted: #4a4a52;
+  --text-soft: #8a8a92;
+  --border: #e3e3e8;
+  --border-strong: #c8c8d0;
+  --border-soft: #e3e3e8;
+  --bg-soft: #f6f6f8;
+  --bg-tint: #f1efff; /* canonical purple chip tone */
+  --focus-ring: 0 0 0 3px rgba(50, 19, 183, 0.15);
+  --tone-slate-bg: #f6f6f8;
+  --tone-slate-border: #e3e3e8;
+  --tone-slate-text: #4a4a52;
+  --tone-amber-bg: #fff8e6;
+  --tone-amber-border: #f6d98a;
+  --tone-amber-text: #9a6206;
+  --tone-purple-bg: #f1efff;
+  --tone-purple-border: #d6cfff;
+  --tone-purple-text: #6b5cff;
+  --tone-green-bg: #eef5f1;
+  --tone-green-border: #bcd7cd;
+  --tone-green-text: #2f6f62;
+  --tone-blue-bg: #efecfb;
+  --tone-blue-border: #cdc4f1;
+  --tone-blue-text: #1f0a8a;
+  --tone-red-bg: #fff0f0;
+  --tone-red-border: #f8c2c4;
+  --tone-red-text: #d23b40;
+}
+html,
+body {
+  background: white;
+}
+body {
+  font-family: 'Open Sans', system-ui, sans-serif;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+.font-display {
+  font-family: 'Trebuchet MS', 'Lucida Grande', Tahoma, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.font-display-light {
+  font-family: 'Trebuchet MS', 'Lucida Grande', Tahoma, sans-serif;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+html {
+  scroll-behavior: smooth;
+}
+.line-clamp-1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.line-clamp-3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* Hide scrollbars on horizontal scrollers */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+/* Active nav underline */
+.nav-active {
+  position: relative;
+}
+.nav-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 2px;
+  background: var(--art-blue);
+}
+/* Subtle grid backdrop for hero */
+.hero-bg {
+  background-image:
+    linear-gradient(to right, rgba(50, 19, 183, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(50, 19, 183, 0.04) 1px, transparent 1px);
+  background-size: 60px 60px;
+}
+/* Custom radio look */
+.radio-circle {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+.radio-circle.checked {
+  border-color: var(--art-blue);
+  border-width: 5px;
+  background: white;
+}
+.radio-circle.checked-preferred {
+  border-color: var(--art-blue);
+  background: var(--art-blue);
+}
+.radio-circle.checked-preferred::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: white;
+}
+/* Checkbox */
+.check-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 2px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+.check-box.checked {
+  background: var(--art-blue);
+  border-color: var(--art-blue);
+}
+
+/* ---------------------------------------------------------------------
+     ARTPARK OS canonical components — buttons, chips/badges, eyebrows,
+     form fields, modal shadow. Added for brand-guideline compliance;
+     mirrors the reference components in colors_and_type.css.
+     --------------------------------------------------------------------- */
+.btn {
+  font-family: 'Trebuchet MS', 'Lucida Grande', Tahoma, sans-serif;
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  padding: 12px 22px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.btn-sm {
+  padding: 8px 14px;
+  font-size: 12px;
+}
+.btn-primary {
+  background: var(--art-blue);
+  color: #fff;
+}
+.btn-primary:hover {
+  background: var(--art-blue-deep);
+}
+.btn-dark {
+  background: var(--art-black);
+  color: #fff;
+}
+.btn-dark:hover {
+  background: #000;
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--art-black);
+  border-color: var(--border-strong);
+}
+.btn-ghost:hover {
+  border-color: var(--art-black);
+}
+.btn-destructive {
+  background: var(--art-coral);
+  color: #fff;
+}
+.btn-destructive:hover {
+  background: #e94a4e;
+}
+.btn-green {
+  background: var(--art-green);
+  color: #fff;
+}
+.btn-green:hover {
+  background: #24544a;
+}
+.btn-violet {
+  background: var(--art-violet);
+  color: #fff;
+}
+.btn-violet:hover {
+  background: #5646d6;
+}
+.btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+.badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.badge-slate {
+  background: var(--tone-slate-bg);
+  border-color: var(--tone-slate-border);
+  color: var(--tone-slate-text);
+}
+.badge-amber {
+  background: var(--tone-amber-bg);
+  border-color: var(--tone-amber-border);
+  color: var(--tone-amber-text);
+}
+.badge-purple {
+  background: var(--tone-purple-bg);
+  border-color: var(--tone-purple-border);
+  color: var(--tone-purple-text);
+}
+.badge-green {
+  background: var(--tone-green-bg);
+  border-color: var(--tone-green-border);
+  color: var(--tone-green-text);
+}
+.badge-blue {
+  background: var(--tone-blue-bg);
+  border-color: var(--tone-blue-border);
+  color: var(--tone-blue-text);
+}
+.badge-red {
+  background: var(--tone-red-bg);
+  border-color: var(--tone-red-border);
+  color: var(--tone-red-text);
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+}
+
+.shadow-modal {
+  box-shadow: 0 20px 60px rgba(36, 36, 36, 0.15) !important;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+select,
+textarea {
+  border-color: var(--border-strong) !important;
+  border-radius: 2px !important;
+}
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):focus,
+select:focus,
+textarea:focus {
+  outline: none !important;
+  border-color: var(--art-blue) !important;
+  box-shadow: var(--focus-ring) !important;
+}

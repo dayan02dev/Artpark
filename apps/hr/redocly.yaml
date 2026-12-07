@@ -1,0 +1,26 @@
+# Redocly lint config for the ARTPARK contract (docs/openapi.yaml).
+# Starts from the recommended ruleset and relaxes exactly two rules, on purpose:
+#
+#   operation-2xx-response — the v1.1 stub endpoints (/interviews, /offers, /social/publish)
+#     intentionally return ONLY 501 in v1; they have no success response by design.
+#   operation-4xx-response — health and the public live-role list legitimately have only
+#     success responses (no meaningful client-error case), and the v1.1 stubs only 501.
+#
+# Everything else in `recommended` stays on, so structural errors and missing operationIds,
+# schemas, descriptions, etc. still fail the CP0 lint gate.
+apis:
+  contract:
+    root: docs/openapi.yaml
+
+extends:
+  - recommended
+
+rules:
+  operation-2xx-response: off
+  operation-4xx-response: off
+  # Keep operationIds required (valuable for api-client codegen in task 0.A.6).
+  operation-operationId: error
+  operation-operationId-unique: error
+  # Every operation must be documented.
+  operation-description: warn
+  no-server-trailing-slash: error
