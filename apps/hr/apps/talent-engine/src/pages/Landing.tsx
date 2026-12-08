@@ -15,35 +15,32 @@ export function Landing(): JSX.Element {
   return (
     <div>
       {/* HERO */}
-      <section className="hero-bg border-b" style={{ borderColor: 'var(--border-soft)' }}>
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-20 pb-16 sm:pb-24">
-          <div
-            className="text-[13px] font-semibold tracking-[0.2em] mb-6"
-            style={{ color: 'var(--art-blue)' }}
-          >
-            CAREERS · ARTPARK @ IISc
+      <section className="hero-wash border-b" style={{ borderColor: 'var(--border-soft)' }}>
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-16 sm:pt-24 pb-20 sm:pb-28">
+          <div className="eyebrow-pill mb-7">
+            <span className="dot" />
+            Careers · ARTPARK @ IISc
           </div>
           <h1
-            className="font-display-light text-[40px] sm:text-[56px] lg:text-[72px] leading-[1.08] max-w-[920px] tracking-tight"
+            className="font-display text-[44px] sm:text-[64px] lg:text-[80px] leading-[1.03] max-w-[960px] tracking-tight"
             style={{ color: 'var(--art-black)' }}
           >
-            Build at the heart of India&apos;s{' '}
-            <span style={{ color: 'var(--art-blue)' }} className="font-display">
-              AI &amp; Robotics Ecosystem.
-            </span>
+            Build at the heart of India&apos;s <span className="hl">AI &amp; Robotics</span>{' '}
+            ecosystem.
           </h1>
           <p
-            className="mt-8 text-[18px] max-w-[680px] leading-[1.6]"
+            className="mt-7 text-[18px] sm:text-[20px] max-w-[660px] leading-[1.6]"
             style={{ color: 'var(--text-muted)' }}
           >
-            Find a role at ARTPARK. One profile. Founders and Recruiters come to you.
+            Build one profile at ARTPARK @ IISc. Founders and recruiters across India&apos;s
+            deep-tech ecosystem come to you — not the other way around.
           </p>
-          <div className="mt-8 lg:mt-10 flex flex-wrap items-center gap-3 sm:gap-4">
-            <button onClick={() => navigate('/roles')} className="btn btn-primary">
-              Browse open roles <I_ArrowR size={16} />
+          <div className="mt-9 lg:mt-11 flex flex-wrap items-center gap-3 sm:gap-4">
+            <button onClick={() => navigate('/signin')} className="btn btn-primary">
+              Create your profile <I_ArrowR size={16} />
             </button>
-            <button onClick={() => navigate('/signin')} className="btn btn-ghost">
-              Create your profile
+            <button onClick={() => navigate('/roles')} className="btn btn-ghost">
+              Browse open roles <I_ArrowR size={16} />
             </button>
           </div>
         </div>
@@ -135,7 +132,7 @@ export function Landing(): JSX.Element {
       {/* BOTTOM CTA */}
       <section className="py-24" style={{ background: 'var(--art-blue)' }}>
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="font-display-light text-[48px] text-white mb-6">
+          <h2 className="font-display text-[40px] sm:text-[52px] text-white mb-6 tracking-tight">
             Ready to find your role?
           </h2>
           <p

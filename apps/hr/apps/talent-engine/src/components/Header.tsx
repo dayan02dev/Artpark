@@ -145,20 +145,29 @@ export function Header(): JSX.Element {
           {isSignedIn && (
             <Link
               to="/applications"
-              className="hover:opacity-70 transition flex items-center gap-1.5 cursor-pointer font-semibold"
+              className="hidden sm:flex hover:opacity-70 transition items-center gap-1.5 cursor-pointer font-semibold"
               style={{ color: 'var(--art-blue)' }}
             >
               My applications
             </Link>
           )}
-          {/* TIR / HR entry to the hiring portal (a separate app). Opens the sign-in page. */}
+          {/* TIR / HR entry to the hiring portal (a separate app). De-emphasised (staff, not candidates). */}
           <a
             href={HIRING_URL}
-            className="hover:opacity-70 transition font-semibold"
-            style={{ color: 'var(--art-blue)' }}
+            className="hidden sm:inline hover:opacity-70 transition font-semibold text-[13px]"
+            style={{ color: 'var(--text-muted)' }}
           >
             TIR Login
           </a>
+          {!isSignedIn && (
+            <button
+              type="button"
+              onClick={() => navigate('/signin')}
+              className="btn btn-primary btn-sm"
+            >
+              Create your profile →
+            </button>
+          )}
         </nav>
       </div>
     </header>
