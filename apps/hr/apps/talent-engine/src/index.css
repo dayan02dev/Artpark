@@ -39,45 +39,44 @@ body {
   top: 8px;
 }
 
-/* ── Landing hero polish (canonical: brand purple #3213b7, mint highlight #aafcf0) ── */
-.eyebrow-pill {
+/* ── Careers landing atoms (ARTPARK website redesign, site.css) ── */
+/* Section eyebrow: a 64px brand rule, then a small uppercase muted label. */
+.eyebrow-rule {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--tone-purple-border);
-  background: var(--tone-purple-bg);
-  color: var(--art-blue);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+  gap: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
+  color: var(--text-soft);
 }
-.eyebrow-pill .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
+.eyebrow-rule::before {
+  content: '';
+  width: 64px;
+  height: 2px;
   background: var(--art-blue);
-  flex-shrink: 0;
 }
-/* Mint keyword highlight — the canonical display treatment used across the portals. */
-.hl {
-  background: var(--art-light);
+/* Role card: a 1px rule that turns brand purple on hover, with a 2px lift and a soft purple shadow. */
+.role-card {
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  transition:
+    border-color 0.2s ease,
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.role-card:hover {
+  border-color: var(--art-blue);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px -22px rgba(50, 19, 183, 0.55);
+}
+/* Brand-purple link text that deepens on hover (inline styles can't express :hover). */
+.link-blue {
+  color: var(--art-blue);
+}
+.link-blue:hover {
   color: var(--art-blue-deep);
-  padding: 0 0.1em;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-/* Branded hero backdrop: faint grid + soft mint/purple wash (flat, no shadow — per guidelines). */
-.hero-wash {
-  background-color: var(--art-white);
-  background-image:
-    radial-gradient(55% 75% at 88% -12%, rgba(170, 252, 240, 0.4), transparent 60%),
-    radial-gradient(45% 55% at -5% -10%, rgba(50, 19, 183, 0.06), transparent 55%),
-    linear-gradient(to right, rgba(50, 19, 183, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(50, 19, 183, 0.045) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 60px 60px, 60px 60px;
 }
 /* Footer link hover (inline styles can't express :hover). */
 .foot-link {
