@@ -1,0 +1,53 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "careers.artpark.in"
+        }
+      ],
+      "destination": "https://www.artpark.in/careers/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "artparkcareers.in"
+        }
+      ],
+      "destination": "https://www.artpark.in/careers/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.artparkcareers.in"
+        }
+      ],
+      "destination": "https://www.artpark.in/careers/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/",
+      "destination": "/careers/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/careers",
+      "destination": "/careers/index.html"
+    },
+    {
+      "source": "/careers/:path*",
+      "destination": "/careers/index.html"
+    }
+  ]
+}

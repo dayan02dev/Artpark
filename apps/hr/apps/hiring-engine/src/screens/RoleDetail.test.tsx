@@ -329,7 +329,7 @@ describe('RoleDetail — "Market this role" is HR-only (hidden from TIRs)', () =
     mockLive();
     renderWithProviders(<RoleDetail {...props} />, { user: HR_USER });
     const link = await screen.findByRole('link', { name: /Live on website/i });
-    expect(link).toHaveAttribute('href', 'https://careers.artpark.in/roles/r_edit');
+    expect(link).toHaveAttribute('href', 'https://www.artpark.in/careers/roles/r_edit');
     expect(link).toHaveAttribute('target', '_blank');
   });
 

@@ -509,7 +509,7 @@
 .ap-site .field{box-sizing: border-box;}
 .ap-site .opening{overflow: hidden;}
 .ap-site .opening-watermark{position: absolute; inset: 0 0 auto 0; height: 620px; pointer-events: none;
-  background: url(/site/paint/hero-watermark.webp) center 30% / cover no-repeat;
+  background: url(/careers/site/paint/hero-watermark.webp) center 30% / cover no-repeat;
   opacity: .11;
   -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 35%, #000 20%, transparent 75%);
   mask-image: radial-gradient(ellipse 70% 80% at 50% 35%, #000 20%, transparent 75%);}
@@ -695,7 +695,7 @@
 .ap-site .story-hero h1 .tt,.ap-site [data-dark] h1 .tt,.ap-site section[style*="background:var(--artblack)"] h1 .tt,.ap-site section[style*="background:var(--artblue)"] h1 .tt{color: var(--artlight);}
 .ap-site .ap-curtain{position: fixed; inset: 0; z-index: 9999; pointer-events: none; background: #3213b7; display: flex; align-items: flex-end; padding: 0 0 40px 40px; box-sizing: border-box; animation: ap-lift 720ms cubic-bezier(.76,0,.24,1) 120ms forwards;}
 .ap-site .ap-curtain::after{content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: #aafcf0;}
-.ap-site .ap-curtain-label{display: block; width: 260px; height: 52px; font-size: 0; color: transparent; overflow: hidden; background: url(/site/brand/artpark-iisc-lockup.webp) left bottom / contain no-repeat; filter: brightness(0) invert(1); animation: ap-fade 260ms linear 80ms forwards;}
+.ap-site .ap-curtain-label{display: block; width: 260px; height: 52px; font-size: 0; color: transparent; overflow: hidden; background: url(/careers/site/brand/artpark-iisc-lockup.webp) left bottom / contain no-repeat; filter: brightness(0) invert(1); animation: ap-fade 260ms linear 80ms forwards;}
 .ap-site .ap-curtain.is-leaving{animation: none; transform: translateY(100%);}
 .ap-site .ap-curtain.is-leaving .ap-curtain-label{animation: none; opacity: 0;}
 @keyframes ap-lift{ to { transform: translateY(-100%); } }

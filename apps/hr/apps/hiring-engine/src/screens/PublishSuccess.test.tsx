@@ -24,15 +24,15 @@ describe('PublishSuccess', () => {
     expect(screen.getByRole('heading', { name: 'Your role is live.' })).toBeInTheDocument();
     // The primary CTA opens the just-posted role on the careers site, in a new tab.
     const cta = screen.getByRole('link', { name: /View your role on the careers page/i });
-    expect(cta).toHaveAttribute('href', 'https://careers.artpark.in/roles/r09');
+    expect(cta).toHaveAttribute('href', 'https://www.artpark.in/careers/roles/r09');
     expect(cta).toHaveAttribute('target', '_blank');
     // Every careers link on the screen points at the role-id-keyed public URL (new tab).
     const links = screen.getAllByRole('link', {
-      name: /careers\.artpark\.in\/roles\/r09|View your role/i,
+      name: /www\.artpark\.in\/careers\/roles\/r09|View your role/i,
     });
     expect(links.length).toBeGreaterThanOrEqual(2);
     for (const l of links) {
-      expect(l).toHaveAttribute('href', 'https://careers.artpark.in/roles/r09');
+      expect(l).toHaveAttribute('href', 'https://www.artpark.in/careers/roles/r09');
       expect(l).toHaveAttribute('target', '_blank');
     }
   });

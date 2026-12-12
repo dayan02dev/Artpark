@@ -12,7 +12,7 @@ import { CareersNav, SiteChrome } from '../components/SiteChrome';
    first three roles. Reference routes map to this app's: /careers/browse → /roles, /careers/job →
    /roles/:roleId, /apply (create your profile) → /signin, /careers/my-applications → /applications. */
 
-const HERO_IMG = '/prog-soldering.jpg';
+const HERO_IMG = `${import.meta.env.BASE_URL}prog-soldering.jpg`;
 
 const WHY = [
   {

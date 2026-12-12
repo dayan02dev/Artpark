@@ -9,6 +9,10 @@ import autoprefixer from 'autoprefixer';
 // http://localhost:4000/api/v1 when unset. PostCSS is configured inline (rather than a standalone
 // postcss.config.js) so the whole build config stays in the type-checked TS graph.
 export default defineConfig({
+  // Served at www.artpark.in/careers/ (artpark.in proxies /careers/* to this app's Vercel project), so
+  // every asset URL and route lives under /careers/, and the build lands in dist/careers/.
+  base: '/careers/',
+  build: { outDir: 'dist/careers' },
   plugins: [react()],
   css: {
     postcss: {

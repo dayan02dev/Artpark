@@ -294,7 +294,7 @@ function RoleCard({ role, atArtpark }: { role: PublicRole; atArtpark: boolean })
         >
           {atArtpark ? (
             <img
-              src="/site/brand/artpark-logo.png"
+              src={`${import.meta.env.BASE_URL}site/brand/artpark-logo.png`}
               alt=""
               style={{ width: 30, height: 30, objectFit: 'cover', objectPosition: 'left center' }}
             />

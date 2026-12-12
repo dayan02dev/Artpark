@@ -1,56 +1,31 @@
 /**
- * MyApplications (2.B.4) — the candidate's own applications with tone-badged statuses, from
- * GET /applications/me. Signed-out visitors are prompted to sign in. Each row shows the role, the
- * applied-when, the current status badge, and the stored FIT score (or a "profile incomplete" note for
- * a quick-apply row). The list + statuses + FIT come from the API (invariant #3).
+ * MyApplications (2.B.4) — the candidate's own applications (GET /applications/me), in the ARTPARK
+ * website redesign's Careers frame: website header, Careers sub-navigation (My applications underlined),
+ * the design's page intro, and one bordered card per application with its status and the status
+ * stepper. Signed-out visitors get the same intro with a sign-in button. The candidate never sees a
+ * FIT score; list and statuses come from the API.
  */
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import type { Application, ApplicationStatus } from '@artpark/shared-types';
 import { useAuth } from '../auth/AuthContext';
 import { useMyApplications } from '../lib/applicationQueries';
 import { usePublicRoles } from '../lib/rolesQueries';
-import { I_ArrowR } from '../components/icons';
+import { CareersNav, SiteChrome } from '../components/SiteChrome';
 
-/** Status → { label, tone tokens } — the ARTPARK OS badge tones (bg/border/text). */
-const STATUS_META: Record<
-  ApplicationStatus,
-  { label: string; bg: string; border: string; text: string }
-> = {
-  new: {
-    label: 'Applied',
-    bg: 'var(--tone-slate-bg, #f6f6f8)',
-    border: 'var(--tone-slate-border, #e3e3e8)',
-    text: 'var(--tone-slate-text, #4a4a52)',
-  },
-  reviewed: {
-    label: 'Under review',
-    bg: 'var(--tone-amber-bg)',
-    border: 'var(--tone-amber-border)',
-    text: 'var(--tone-amber-text)',
-  },
-  shortlisted: {
-    label: 'Shortlisted',
-    bg: 'var(--tone-green-bg, #eef5f1)',
-    border: 'var(--tone-green-border, #bcd7cd)',
-    text: 'var(--art-green)',
-  },
-  rejected: {
-    label: 'Not selected',
-    bg: 'var(--tone-red-bg, #fff0f0)',
-    border: 'var(--tone-red-border, #f8c2c4)',
-    text: 'var(--tone-red-text, #d23b40)',
-  },
-  hired: {
-    label: 'Hired',
-    bg: 'var(--tone-green-bg, #eef5f1)',
-    border: 'var(--tone-green-border, #bcd7cd)',
-    text: 'var(--art-green)',
-  },
+/** Status → label and pill colours. */
+const STATUS_META: Record<ApplicationStatus, { label: string; bg: string; text: string }> = {
+  new: { label: 'Applied', bg: 'var(--paper-soft)', text: 'var(--ink-soft)' },
+  reviewed: { label: 'Under review', bg: 'var(--tone-amber-bg, #fff6e5)', text: 'var(--tone-amber-text, #8a5a00)' },
+  shortlisted: { label: 'Shortlisted', bg: 'var(--artlight)', text: 'var(--artblue-deep)' },
+  rejected: { label: 'Not selected', bg: 'var(--tone-red-bg, #fff0f0)', text: '#c8343a' },
+  hired: { label: 'Hired', bg: 'var(--artblue)', text: '#fff' },
 };
 
+const LEAD = { marginTop: 24, maxWidth: 680, fontSize: 18, lineHeight: 1.7, color: 'var(--ink-soft)' } as const;
+const BOX = { border: '1px solid var(--line)', padding: 28, borderRadius: 2 } as const;
+
 export function MyApplications(): JSX.Element {
-  const navigate = useNavigate();
   const { isSignedIn } = useAuth();
   const appsQ = useMyApplications(isSignedIn);
   const rolesQ = usePublicRoles();
@@ -59,126 +34,108 @@ export function MyApplications(): JSX.Element {
     () => new Map((rolesQ.data?.items ?? []).map((r) => [r.id, r.title])),
     [rolesQ.data],
   );
-
-  if (!isSignedIn) {
-    return (
-      <Centered>
-        <div className="font-display text-[24px] mb-3" style={{ color: 'var(--art-black)' }}>
-          My applications
-        </div>
-        <p className="text-[14px] mb-6" style={{ color: 'var(--text-muted)' }}>
-          Sign in to see the roles you&apos;ve applied to and their status.
-        </p>
-        <button onClick={() => navigate('/signin')} className="btn btn-primary">
-          Sign in <I_ArrowR size={15} />
-        </button>
-      </Centered>
-    );
-  }
+  const apps = appsQ.data ?? [];
 
   return (
-    <div className="max-w-[860px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14">
-      <div
-        className="text-[13px] font-semibold tracking-[0.2em] mb-3"
-        style={{ color: 'var(--art-blue)' }}
-      >
-        MY APPLICATIONS
-      </div>
-      <h1 className="font-display text-[36px] mb-8" style={{ color: 'var(--art-black)' }}>
-        Where you&apos;ve applied.
-      </h1>
-
-      {appsQ.isLoading ? (
-        <Panel>
-          <p className="text-[14px]" style={{ color: 'var(--text-muted)' }}>
-            Loading your applications…
-          </p>
-        </Panel>
-      ) : appsQ.isError ? (
-        <Panel>
-          <div className="font-display text-[18px] mb-1" style={{ color: 'var(--art-black)' }}>
-            Couldn&apos;t load your applications.
-          </div>
-          <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-            Please try again in a moment.
-          </p>
-        </Panel>
-      ) : (appsQ.data ?? []).length === 0 ? (
-        <Panel>
-          <div className="font-display text-[18px] mb-1" style={{ color: 'var(--art-black)' }}>
-            No applications yet.
-          </div>
-          <p className="text-[13px] mb-6" style={{ color: 'var(--text-muted)' }}>
-            Browse open roles and apply with your profile in one click.
-          </p>
-          <button onClick={() => navigate('/roles')} className="btn btn-primary">
-            Browse open roles <I_ArrowR size={15} />
-          </button>
-        </Panel>
-      ) : (
-        <div className="space-y-3">
-          {(appsQ.data ?? []).map((a) => (
-            <ApplicationRow
-              key={a.id}
-              application={a}
-              roleTitle={titleById.get(a.roleId) ?? a.roleId}
-              onOpen={() => navigate(`/roles/${a.roleId}`)}
-            />
-          ))}
+    <SiteChrome>
+      <CareersNav active="applications" />
+      <section style={{ padding: 'clamp(56px,8vw,96px) 0 clamp(64px,9vw,112px)' }}>
+        <div style={{ maxWidth: 1180, margin: '0 auto', padding: '0 24px' }}>
+          <div className="eyebrow-rule">My applications</div>
+          <h1 style={{ fontSize: 'clamp(44px,6.4vw,80px)', lineHeight: 1.03, marginTop: 20 }}>
+            Where you&apos;ve applied.
+          </h1>
+          {!isSignedIn ? (
+            <>
+              <p style={LEAD}>Sign in to see the roles you&apos;ve applied to and their status.</p>
+              <div style={{ marginTop: 36 }}>
+                <Link className="btn btn-primary" to="/signin">
+                  Sign in <span className="arrow">→</span>
+                </Link>
+              </div>
+            </>
+          ) : (
+            <>
+              <p style={LEAD}>Every role you&apos;ve applied to, and where each application stands.</p>
+              <div style={{ maxWidth: 860, marginTop: 40, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {appsQ.isLoading ? (
+                  <div style={{ ...BOX, fontSize: 15, color: 'var(--ink-soft)' }}>Loading your applications…</div>
+                ) : appsQ.isError ? (
+                  <div role="alert" style={{ ...BOX, fontSize: 15, color: 'var(--ink-soft)' }}>
+                    Couldn&apos;t load your applications. Please try again in a moment.
+                  </div>
+                ) : apps.length === 0 ? (
+                  <div
+                    style={{
+                      background: 'var(--paper-soft)',
+                      padding: '32px clamp(24px,3vw,36px)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 20,
+                    }}
+                  >
+                    <div style={{ flex: '1 1 360px' }}>
+                      <h2 style={{ fontSize: 26 }}>No applications yet.</h2>
+                      <p style={{ marginTop: 8, fontSize: 15, lineHeight: 1.65, color: 'var(--ink-soft)' }}>
+                        Browse open roles and apply with your profile in one click.
+                      </p>
+                    </div>
+                    <Link className="btn btn-primary" to="/roles">
+                      Browse open roles <span className="arrow">→</span>
+                    </Link>
+                  </div>
+                ) : (
+                  apps.map((a) => (
+                    <ApplicationCard key={a.id} application={a} roleTitle={titleById.get(a.roleId) ?? a.roleId} />
+                  ))
+                )}
+              </div>
+            </>
+          )}
         </div>
-      )}
-    </div>
+      </section>
+    </SiteChrome>
   );
 }
 
-function ApplicationRow({
-  application,
-  roleTitle,
-  onOpen,
-}: {
-  application: Application;
-  roleTitle: string;
-  onOpen: () => void;
-}): JSX.Element {
+function ApplicationCard({ application, roleTitle }: { application: Application; roleTitle: string }): JSX.Element {
   const meta = STATUS_META[application.status];
   return (
-    <div
-      className="bg-white border rounded-xl p-5 transition hover:shadow-sm"
-      style={{ borderColor: 'var(--border)' }}
-    >
-      <div
-        onClick={onOpen}
-        role="button"
-        tabIndex={0}
-        aria-label={`Open ${roleTitle}`}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onOpen();
-          }
-        }}
-        className="flex items-center gap-4 cursor-pointer"
-      >
-        <div className="flex-1 min-w-0">
-          <div className="font-semibold text-[15px]" style={{ color: 'var(--text)' }}>
-            {roleTitle}
-          </div>
-          <div className="text-[12px]" style={{ color: 'var(--text-soft)' }}>
-            Applied {relativeDate(application.createdAt)}
+    <article style={BOX}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ minWidth: 0 }}>
+          <h2 style={{ fontSize: 22, lineHeight: 1.2 }}>{roleTitle}</h2>
+          <div style={{ marginTop: 6, fontSize: 14, color: 'var(--ink-dim)' }}>
+            Applied {absoluteDate(application.createdAt)}
           </div>
         </div>
-        {/* FIT score is an internal HR/TIR signal — NOT shown to the candidate. We show only the role,
-            when they applied, and the application status. */}
+        {/* FIT is an internal HR/TIR signal — the candidate sees only the role, the date and the status. */}
         <span
-          className="px-2.5 py-1 rounded-full text-[11.5px] font-semibold shrink-0"
-          style={{ background: meta.bg, border: `1px solid ${meta.border}`, color: meta.text }}
+          style={{
+            padding: '5px 11px',
+            borderRadius: 999,
+            fontFamily: 'var(--font-display)',
+            fontWeight: 700,
+            fontSize: 12,
+            letterSpacing: '.08em',
+            textTransform: 'uppercase',
+            background: meta.bg,
+            color: meta.text,
+          }}
         >
           {meta.label}
         </span>
       </div>
-
       <StatusStepper application={application} />
-    </div>
+      <Link
+        to={`/roles/${application.roleId}`}
+        style={{ display: 'inline-block', marginTop: 18, fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 14, textDecoration: 'none' }}
+      >
+        View role →
+      </Link>
+    </article>
   );
 }
 
@@ -247,7 +204,7 @@ function StatusStepper({ application }: { application: Application }): JSX.Eleme
   }
 
   const toneColor = {
-    blue: 'var(--art-blue)',
+    blue: 'var(--artblue)',
     green: 'var(--art-green)',
     red: 'var(--tone-red-text, #d23b40)',
   } as const;
@@ -255,7 +212,7 @@ function StatusStepper({ application }: { application: Application }): JSX.Eleme
   return (
     <ol
       className="mt-4 pt-4 border-t flex items-start"
-      style={{ borderColor: 'var(--border)' }}
+      style={{ borderColor: 'var(--line)' }}
       aria-label={`Application status: ${STATUS_META[status].label}`}
     >
       {nodes.map((n, i) => {
@@ -268,21 +225,21 @@ function StatusStepper({ application }: { application: Application }): JSX.Eleme
                 className="w-3.5 h-3.5 rounded-full shrink-0"
                 style={{
                   background: n.filled ? color : 'transparent',
-                  border: `2px solid ${n.filled ? color : 'var(--border-strong)'}`,
+                  border: `2px solid ${n.filled ? color : 'var(--line-strong)'}`,
                   boxShadow: n.current ? `0 0 0 3px ${color}22` : 'none',
                 }}
               />
               <span
                 className="text-[11.5px] text-center leading-tight"
                 style={{
-                  color: n.filled ? 'var(--text)' : 'var(--text-soft)',
+                  color: n.filled ? 'var(--ink)' : 'var(--ink-dim)',
                   fontWeight: n.current ? 700 : 500,
                 }}
               >
                 {n.label}
               </span>
               {n.date && (
-                <span className="text-[10px]" style={{ color: 'var(--text-soft)' }}>
+                <span className="text-[10px]" style={{ color: 'var(--ink-dim)' }}>
                   {n.date}
                 </span>
               )}
@@ -293,7 +250,7 @@ function StatusStepper({ application }: { application: Application }): JSX.Eleme
                 className="h-px flex-1 mt-[7px]"
                 style={{
                   // The connector is colored up to the reached stage, grey beyond.
-                  background: nodes[i + 1]?.filled ? color : 'var(--border-strong)',
+                  background: nodes[i + 1]?.filled ? color : 'var(--line-strong)',
                 }}
               />
             )}
@@ -309,32 +266,4 @@ function absoluteDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'recently';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-}
-
-/** A coarse "N days ago" from an ISO date — presentation only. */
-function relativeDate(iso: string): string {
-  const then = new Date(iso).getTime();
-  const days = Math.floor((Date.now() - then) / 86_400_000);
-  if (Number.isNaN(days)) return 'recently';
-  if (days <= 0) return 'today';
-  if (days === 1) return 'yesterday';
-  if (days < 30) return `${days} days ago`;
-  return 'a while ago';
-}
-
-function Centered({ children }: { children: React.ReactNode }): JSX.Element {
-  return (
-    <div className="max-w-[720px] mx-auto px-4 sm:px-8 py-16 sm:py-24 text-center">{children}</div>
-  );
-}
-
-function Panel({ children }: { children: React.ReactNode }): JSX.Element {
-  return (
-    <div
-      className="bg-white border rounded-xl p-10 text-center"
-      style={{ borderColor: 'var(--border)' }}
-    >
-      {children}
-    </div>
-  );
 }

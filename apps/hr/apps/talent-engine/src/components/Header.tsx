@@ -6,7 +6,7 @@ import { HIRING_URL } from '../lib/apiClient';
 
 /* Ported from the v8 prototype Header (ARTPARK_Talent_Engine_Demo_v8.html, lines 537–622). The v8
    nav is presentational — only "Careers" (→ Browse), "Create your profile" (→ Sign in), the logo,
-   and "My applications" are live. This app is the standalone careers site (careers.artpark.in), so the
+   and "My applications" are live. This app is the careers site (www.artpark.in/careers), so the
    corporate marketing links (About, Startups, Programs, Facilities, Partnerships, News, Stories, Contact)
    that live on artpark.in are NOT shown here — the header is the logo + the Careers dropdown only.
    "Careers" is a real disclosure button (aria-haspopup/expanded/controls, Escape + focusout to close,
@@ -17,8 +17,7 @@ const CAREERS = 'Careers';
 // Careers-only header for the standalone careers site. (The corporate nav lives on artpark.in.)
 const NAV_ITEMS = ['Careers'];
 
-const LOGO_SRC =
-  '/artpark-iisc-logo.webp';
+const LOGO_SRC = `${import.meta.env.BASE_URL}artpark-iisc-logo.webp`;
 
 export function Header(): JSX.Element {
   const [careersOpen, setCareersOpen] = useState(false);
@@ -157,7 +156,7 @@ export function Header(): JSX.Element {
             className="hidden sm:inline hover:opacity-70 transition font-semibold text-[13px]"
             style={{ color: 'var(--text-muted)' }}
           >
-            TIR Login
+            Hiring Login
           </a>
           {!isSignedIn && (
             <button

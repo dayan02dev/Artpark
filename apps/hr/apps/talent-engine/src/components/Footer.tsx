@@ -7,7 +7,7 @@ import { HIRING_URL } from '../lib/apiClient';
 
 const WEBSITE_URL = 'https://artpark.in';
 const APPLY_URL = 'https://apply.artpark.in';
-const LOGO_SRC = '/artpark-iisc-logo.webp';
+const LOGO_SRC = `${import.meta.env.BASE_URL}artpark-iisc-logo.webp`;
 const YEAR = new Date().getFullYear();
 
 export function Footer(): JSX.Element {
@@ -68,7 +68,7 @@ export function Footer(): JSX.Element {
               </li>
               <li>
                 <a href={HIRING_URL} className="foot-link">
-                  Staff sign in (TIR)
+                  Hiring Login
                 </a>
               </li>
             </ul>

@@ -227,9 +227,7 @@ describe('MyApplications (2.B.4)', () => {
       }),
     ]);
     renderApp(<App />, { route: '/applications' });
-    const row = (await screen.findByText('Product Designer')).closest(
-      '[role="button"]',
-    ) as HTMLElement;
+    const row = (await screen.findByText('Product Designer')).closest('article') as HTMLElement;
     // No internal scoring state leaks to the candidate — not "Profile incomplete", not a number.
     expect(within(row).queryByText('Profile incomplete')).not.toBeInTheDocument();
     expect(within(row).queryByText('FIT')).not.toBeInTheDocument();

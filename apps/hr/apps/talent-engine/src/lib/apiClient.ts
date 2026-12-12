@@ -13,7 +13,7 @@ import { clearSession, loadSession } from '../auth/session';
 const baseUrl = import.meta.env['VITE_API_BASE_URL'] as string | undefined;
 
 /**
- * The TIR / HR hiring portal (a separate app). The careers header links to it ("TIR Login"). Defaults
+ * The TIR / HR hiring portal (a separate app). The careers pages link to it ("Hiring Login"). Defaults
  * to the hiring subdomain; override via VITE_HIRING_URL.
  */
 export const HIRING_URL: string = (

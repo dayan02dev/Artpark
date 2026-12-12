@@ -34,7 +34,7 @@ export function App(): JSX.Element {
   }, [location.pathname]);
 
   // Website-design pages carry the website's own header and footer (SiteChrome).
-  const siteChrome = ['/', '/signin', '/roles'].includes(location.pathname);
+  const siteChrome = ['/', '/signin', '/roles', '/applications'].includes(location.pathname);
 
   return (
     <div className="min-h-full flex flex-col" style={{ background: 'var(--art-white)' }}>

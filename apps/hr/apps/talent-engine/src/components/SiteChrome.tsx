@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { HIRING_URL } from '../lib/apiClient';
 import siteCss from './site/site.css?inline';
 import siteHeader from './site/site-header.html?raw';
 import siteFooter from './site/site-footer.html?raw';
@@ -24,7 +25,8 @@ export function SiteChrome({ children }: { children: ReactNode }): JSX.Element {
   );
 }
 
-/* The design's Careers sub-navigation (.cr-sub) under the website header; `active` underlines its page. */
+/* The design's Careers sub-navigation (.cr-sub) under the website header; `active` underlines its page.
+   "Hiring Login" at the end opens the hiring portal. */
 export function CareersNav({ active }: { active?: 'browse' | 'applications' }): JSX.Element {
   return (
     <nav className="cr-sub" aria-label="Careers">
@@ -39,6 +41,10 @@ export function CareersNav({ active }: { active?: 'browse' | 'applications' }): 
         <Link to="/applications" className={active === 'applications' ? 'on' : ''}>
           My applications
         </Link>
+        {/* Hiring managers (TIR founders, ARTPARK teams) post roles in the hiring portal. */}
+        <a href={HIRING_URL} style={{ marginLeft: 'auto' }}>
+          Hiring Login
+        </a>
       </div>
     </nav>
   );
