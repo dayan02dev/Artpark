@@ -17,7 +17,8 @@ export function usePublicRoles(): UseQueryResult<PublicRolesPage> {
   return useQuery({
     queryKey: ['public-roles'],
     queryFn: async (): Promise<PublicRolesPage> => {
-      const res = await api.GET('/public/roles', { params: { query: {} } });
+      // The endpoint pages at 20 by default; ask for its maximum so Browse lists every live role.
+      const res = await api.GET('/public/roles', { params: { query: { limit: 100 } } });
       if (!res.ok) throw new Error(res.error.message);
       return res.data;
     },
