@@ -33,12 +33,15 @@ export function App(): JSX.Element {
     mainRef.current?.focus();
   }, [location.pathname]);
 
+  // The landing carries the ARTPARK website's own header and footer (pages/Landing.tsx).
+  const siteChrome = location.pathname === '/';
+
   return (
     <div className="min-h-full flex flex-col" style={{ background: 'var(--art-white)' }}>
       <a href="#main" className="skip-link">
         Skip to content
       </a>
-      <Header />
+      {!siteChrome && <Header />}
       <main id="main" ref={mainRef} tabIndex={-1} className="flex-1 outline-none">
         <Routes>
           <Route path="/" element={<Landing />} />
@@ -51,7 +54,7 @@ export function App(): JSX.Element {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      <Footer />
+      {!siteChrome && <Footer />}
     </div>
   );
 }
