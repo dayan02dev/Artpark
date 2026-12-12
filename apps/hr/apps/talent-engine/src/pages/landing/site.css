@@ -1,15 +1,15 @@
 /* GENERATED from the ARTPARK website redesign (artpark-pages/site.css + careers/index.html <style>),
    scoped to .ap-site so it applies to the Careers landing only. Regenerate, do not hand-edit. */
-:where(.ap-site) :where(h1){font-size:2em;margin:.67em 0;font-weight:bold}
-:where(.ap-site) :where(h2){font-size:1.5em;margin:.83em 0;font-weight:bold}
-:where(.ap-site) :where(h3){font-size:1.17em;margin:1em 0;font-weight:bold}
-:where(.ap-site) :where(h5){font-size:.83em;margin:1.67em 0;font-weight:bold}
-:where(.ap-site) :where(p){margin:1em 0}
-:where(.ap-site) :where(figure){margin:1em 40px}
-:where(.ap-site) :where(b,strong){font-weight:bolder}
-:where(.ap-site) :where(img,svg){display:inline;vertical-align:baseline}
-:where(.ap-site) :where(a){color:-webkit-link;text-decoration:underline}
-:where(.ap-site) :where(button){cursor:default}
+.ap-site :where(h1){font-size:2em;margin:.67em 0;font-weight:bold}
+.ap-site :where(h2){font-size:1.5em;margin:.83em 0;font-weight:bold}
+.ap-site :where(h3){font-size:1.17em;margin:1em 0;font-weight:bold}
+.ap-site :where(h5){font-size:.83em;margin:1.67em 0;font-weight:bold}
+.ap-site :where(p){margin:1em 0}
+.ap-site :where(figure){margin:1em 40px}
+.ap-site :where(b,strong){font-weight:bolder}
+.ap-site :where(img,svg){display:inline;vertical-align:baseline}
+.ap-site :where(a){color:-webkit-link;text-decoration:underline}
+.ap-site :where(button){cursor:default}
 /* Undo the app's shared .btn (packages/ui) where the website's .btn leaves a property unset. */
 .ap-site .btn{line-height:inherit;justify-content:normal;white-space:normal;letter-spacing:normal}
 .ap-site{--artblue:        #3213b7;  
