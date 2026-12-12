@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import type { PublicRole } from '@artpark/shared-types';
 import { usePublicRoles } from '../lib/rolesQueries';
 import { companyOf, companyShortOf, jobTypeLabel, postedAgo, tagsOf } from '../lib/roleView';
-import { SiteChrome } from '../components/SiteChrome';
+import { CareersNav, SiteChrome } from '../components/SiteChrome';
 
 /* The Careers landing is the ARTPARK website redesign's page (artpark-pages/careers/index.html)
    reproduced as is inside the website frame (SiteChrome): the Careers sub-navigation and the four
@@ -36,16 +36,7 @@ export function Landing(): JSX.Element {
 
   return (
     <SiteChrome>
-      <nav className="cr-sub" aria-label="Careers">
-        <div className="cr-sub-in">
-          <Link to="/" className="lab" style={{ padding: '13px 0', border: 0 }}>
-            Careers
-          </Link>
-          <Link to="/roles">Browse open roles</Link>
-          <Link to="/signin">Create your profile</Link>
-          <Link to="/applications">My applications</Link>
-        </div>
-      </nav>
+      <CareersNav />
 
       <section style={{ padding: 'clamp(56px,8vw,96px) 0' }}>
         <div className="cr-wrap cl-hero">

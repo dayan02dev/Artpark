@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import siteCss from './site/site.css?inline';
 import siteHeader from './site/site-header.html?raw';
 import siteFooter from './site/site-footer.html?raw';
@@ -20,6 +21,26 @@ export function SiteChrome({ children }: { children: ReactNode }): JSX.Element {
       {children}
       <div dangerouslySetInnerHTML={{ __html: siteFooter }} />
     </div>
+  );
+}
+
+/* The design's Careers sub-navigation (.cr-sub) under the website header; `active` underlines its page. */
+export function CareersNav({ active }: { active?: 'browse' | 'applications' }): JSX.Element {
+  return (
+    <nav className="cr-sub" aria-label="Careers">
+      <div className="cr-sub-in">
+        <Link to="/" className="lab" style={{ padding: '13px 0', border: 0 }}>
+          Careers
+        </Link>
+        <Link to="/roles" className={active === 'browse' ? 'on' : ''}>
+          Browse open roles
+        </Link>
+        <Link to="/signin">Create your profile</Link>
+        <Link to="/applications" className={active === 'applications' ? 'on' : ''}>
+          My applications
+        </Link>
+      </div>
+    </nav>
   );
 }
 

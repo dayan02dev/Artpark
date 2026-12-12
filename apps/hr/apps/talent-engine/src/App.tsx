@@ -33,8 +33,8 @@ export function App(): JSX.Element {
     mainRef.current?.focus();
   }, [location.pathname]);
 
-  // The landing and sign-in are website pages with the website's own header and footer (SiteChrome).
-  const siteChrome = location.pathname === '/' || location.pathname === '/signin';
+  // Website-design pages carry the website's own header and footer (SiteChrome).
+  const siteChrome = ['/', '/signin', '/roles'].includes(location.pathname);
 
   return (
     <div className="min-h-full flex flex-col" style={{ background: 'var(--art-white)' }}>

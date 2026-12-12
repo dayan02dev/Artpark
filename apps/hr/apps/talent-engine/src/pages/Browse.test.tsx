@@ -42,10 +42,10 @@ describe('Browse — live roles', () => {
   it('navigates to the role detail when a card is opened', async () => {
     const user = userEvent.setup();
     renderApp(<App />, { route: '/roles' });
-    const card = (await screen.findByText('Product Designer')).closest('[role="button"]');
+    const card = (await screen.findByText('Product Designer')).closest('article');
     expect(card).not.toBeNull();
 
-    await user.click(card as HTMLElement);
+    await user.click(within(card as HTMLElement).getByRole('link', { name: /view role/i }));
 
     // JobDetail shows the sticky apply card. For a signed-out visitor (CS3.5) that's the
     // "Sign in to apply" CTA, not the removed quick-apply name/email form.
@@ -78,7 +78,7 @@ describe('Browse — matched mode (signed-in live profile, 2.B.3)', () => {
 
     // Personalised header (not the public "Work at ARTPARK.") — but with no scoring language.
     expect(await screen.findByText('Roles for you.')).toBeInTheDocument();
-    expect(screen.getByText('RECOMMENDED FOR YOU')).toBeInTheDocument();
+    expect(screen.getByText('Recommended for you')).toBeInTheDocument();
 
     // None of the score-derived UI is shown to the candidate.
     expect(screen.queryByText('WHY THIS MATCHES YOU')).not.toBeInTheDocument();
