@@ -19,7 +19,7 @@ describe('SignIn — candidate email OTP', () => {
 
     // Step 1: email.
     await user.type(screen.getByLabelText(/email/i), 'asha@example.com');
-    await user.click(screen.getByRole('button', { name: /continue with email/i }));
+    await user.click(screen.getByRole('button', { name: /email me a code/i }));
 
     // Step 2 appears with the confirmation copy.
     expect(
@@ -28,7 +28,7 @@ describe('SignIn — candidate email OTP', () => {
 
     // Enter the code and verify.
     await user.type(screen.getByLabelText(/6-digit code/i), '123456');
-    await user.click(screen.getByRole('button', { name: /verify & continue/i }));
+    await user.click(screen.getByRole('button', { name: /^sign in/i }));
 
     // A new candidate (no profile yet) lands on the wizard's consent gate — the v8 "create your
     // profile next" flow. findBy retries until navigation flushes.
@@ -45,11 +45,11 @@ describe('SignIn — candidate email OTP', () => {
     renderApp(<App />, { route: '/signin' });
 
     await user.type(screen.getByLabelText(/email/i), 'asha@example.com');
-    await user.click(screen.getByRole('button', { name: /continue with email/i }));
+    await user.click(screen.getByRole('button', { name: /email me a code/i }));
     await screen.findByLabelText(/6-digit code/i);
 
     await user.type(screen.getByLabelText(/6-digit code/i), '000000');
-    await user.click(screen.getByRole('button', { name: /verify & continue/i }));
+    await user.click(screen.getByRole('button', { name: /^sign in/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/not valid/i);
     expect(loadSession()).toBeNull();
@@ -71,10 +71,10 @@ describe('SignIn — candidate email OTP', () => {
     renderApp(<App />, { route: '/signin' });
 
     await user.type(screen.getByLabelText(/email/i), 'asha@example.com');
-    await user.click(screen.getByRole('button', { name: /continue with email/i }));
+    await user.click(screen.getByRole('button', { name: /email me a code/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/valid email is required/i);
     // Still on the email step.
-    expect(screen.getByRole('button', { name: /continue with email/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /email me a code/i })).toBeInTheDocument();
   });
 });

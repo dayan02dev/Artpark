@@ -1,5 +1,5 @@
 /* GENERATED from the ARTPARK website redesign (artpark-pages/site.css + careers/index.html <style>),
-   scoped to .ap-site so it applies to the Careers landing only. Regenerate, do not hand-edit. */
+   scoped to .ap-site so it applies only to pages inside SiteChrome. Regenerate, do not hand-edit. */
 .ap-site :where(h1){font-size:2em;margin:.67em 0;font-weight:bold}
 .ap-site :where(h2){font-size:1.5em;margin:.83em 0;font-weight:bold}
 .ap-site :where(h3){font-size:1.17em;margin:1em 0;font-weight:bold}
@@ -10,6 +10,9 @@
 .ap-site :where(img,svg){display:inline;vertical-align:baseline}
 .ap-site :where(a){color:-webkit-link;text-decoration:underline}
 .ap-site :where(button){cursor:default}
+/* Undo the app's shared input border (packages/ui, !important) on the design's underline fields. */
+.ap-site input.si-in:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]){border-color:var(--ink) !important;border-radius:0 !important}
+.ap-site input.si-in:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):focus{border-color:var(--artblue) !important;box-shadow:none !important}
 /* Undo the app's shared .btn (packages/ui) where the website's .btn leaves a property unset. */
 .ap-site .btn{line-height:inherit;justify-content:normal;white-space:normal;letter-spacing:normal}
 .ap-site{--artblue:        #3213b7;  
@@ -1300,3 +1303,10 @@
 .ap-site .cl-why h3{font-family:var(--font-display);font-weight:700;font-size:22px;margin:0 0 10px}
 .ap-site .cl-why p{margin:0;font-size:16px;line-height:1.7;color:var(--ink-soft)}
 @media(max-width:900px){.ap-site .cl-why{grid-template-columns:minmax(0,1fr)}}
+/* artpark-pages/sign-in/index.html <style> */
+.ap-site{margin:0}
+.ap-site .si-in{width:100%;min-width:0;box-sizing:border-box;border:0;border-bottom:2px solid var(--ink);background:transparent;padding:14px 0 16px;font:400 clamp(17px,2.2vw,21px) var(--font-body);color:var(--ink);border-radius:0}
+.ap-site .si-in:focus{outline:none;border-bottom-color:var(--artblue)}
+.ap-site .si-ul{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line-strong);padding-bottom:2px}
+.ap-site .si-ul:hover{color:var(--artblue);border-bottom-color:var(--artblue)}
+.ap-site .si-show{background:none;border:0;padding:0 0 2px;cursor:pointer;font:600 12px var(--font-body);letter-spacing:.12em;text-transform:uppercase;color:var(--ink);border-bottom:1px solid var(--line-strong)}

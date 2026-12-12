@@ -1,21 +1,16 @@
-import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { PublicRole } from '@artpark/shared-types';
 import { usePublicRoles } from '../lib/rolesQueries';
 import { companyOf, companyShortOf, jobTypeLabel, postedAgo, tagsOf } from '../lib/roleView';
-import siteCss from './landing/site.css?inline';
-import siteHeader from './landing/site-header.html?raw';
-import siteFooter from './landing/site-footer.html?raw';
+import { SiteChrome } from '../components/SiteChrome';
 
 /* The Careers landing is the ARTPARK website redesign's page (artpark-pages/careers/index.html)
-   reproduced as is: the website header, the Careers sub-navigation, the four sections and the website
-   footer, styled by the website's own site.css (scoped to `.ap-site`, so other routes keep the app
-   styles). App.tsx leaves out the app's own header and footer on this route.
+   reproduced as is inside the website frame (SiteChrome): the Careers sub-navigation and the four
+   sections.
 
    Only the data is live: the open-roles figure is /public/roles' `total` and the featured cards are its
    first three roles. Reference routes map to this app's: /careers/browse → /roles, /careers/job →
-   /roles/:roleId, /apply (create your profile) → /signin, /careers/my-applications → /applications.
-   Website links in the header and footer go to www.artpark.in. */
+   /roles/:roleId, /apply (create your profile) → /signin, /careers/my-applications → /applications. */
 
 const HERO_IMG = '/prog-soldering.jpg';
 
@@ -38,16 +33,9 @@ export function Landing(): JSX.Element {
   const { data } = usePublicRoles();
   const featured = (data?.items ?? []).slice(0, 3);
   const openRoles = data?.total ?? 0;
-  const headerRef = useRef<HTMLDivElement>(null);
-  useSiteHeader(headerRef);
 
   return (
-    <div
-      className="ap-site"
-      style={{ fontFamily: 'var(--font-body)', color: 'var(--ink)', background: 'var(--paper)' }}
-    >
-      <style>{siteCss}</style>
-      <div ref={headerRef} dangerouslySetInnerHTML={{ __html: siteHeader }} />
+    <SiteChrome>
       <nav className="cr-sub" aria-label="Careers">
         <div className="cr-sub-in">
           <Link to="/" className="lab" style={{ padding: '13px 0', border: 0 }}>
@@ -179,90 +167,8 @@ export function Landing(): JSX.Element {
         </div>
       </section>
 
-      <div dangerouslySetInnerHTML={{ __html: siteFooter }} />
-    </div>
+    </SiteChrome>
   );
-}
-
-/* The website header's behaviour (artpark-pages/js/site.js): dropdowns open on hover or click and close
-   on an outside click or Escape; below 960px the menu button opens the stacked navigation. */
-function useSiteHeader(ref: React.RefObject<HTMLDivElement>): void {
-  useEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    const mobile = () => window.matchMedia('(max-width: 960px)').matches;
-    const menus = Array.from(root.querySelectorAll<HTMLElement>('.nav-menu'));
-    const toggle = root.querySelector<HTMLButtonElement>('.nav-toggle');
-    const nav = root.querySelector<HTMLElement>('#site-nav');
-    const off: Array<() => void> = [];
-    const on = (el: EventTarget, type: string, fn: EventListener) => {
-      el.addEventListener(type, fn);
-      off.push(() => el.removeEventListener(type, fn));
-    };
-
-    const setMenu = (menu: HTMLElement, open: boolean) => {
-      const btn = menu.querySelector('button')!;
-      menu.querySelector<HTMLElement>('.nav-dropdown')!.hidden = !open;
-      btn.setAttribute('aria-expanded', String(open));
-      btn.style.color = open ? 'var(--artblue)' : (btn.getAttribute('data-ink') ?? '');
-      const marker = menu.querySelector('[data-marker]');
-      if (marker) marker.textContent = open ? '−' : '+';
-    };
-    const closeAll = (except?: HTMLElement) => menus.forEach((m) => m !== except && setMenu(m, false));
-    const closeMobile = () => {
-      if (!toggle || !nav) return;
-      toggle.setAttribute('aria-expanded', 'false');
-      toggle.setAttribute('aria-label', 'Open menu');
-      nav.classList.remove('is-open');
-    };
-
-    for (const menu of menus) {
-      const btn = menu.querySelector('button')!;
-      let hoverOpened = false;
-      on(menu, 'mouseenter', () => {
-        if (mobile()) return;
-        closeAll(menu);
-        setMenu(menu, true);
-        hoverOpened = true;
-      });
-      on(menu, 'mouseleave', () => {
-        if (mobile()) return;
-        setMenu(menu, false);
-        hoverOpened = false;
-      });
-      on(btn, 'click', (e) => {
-        e.stopPropagation();
-        // A click right after a hover-open keeps the menu open; keyboard and touch still toggle.
-        if (hoverOpened) {
-          hoverOpened = false;
-          return;
-        }
-        const open = btn.getAttribute('aria-expanded') !== 'true';
-        closeAll(menu);
-        setMenu(menu, open);
-      });
-    }
-    on(document, 'click', (e) => {
-      if (!(e.target as Element).closest?.('.nav-menu')) closeAll();
-    });
-    on(document, 'keydown', (e) => {
-      if ((e as KeyboardEvent).key === 'Escape') {
-        closeAll();
-        closeMobile();
-      }
-    });
-    if (toggle && nav) {
-      on(toggle, 'click', (e) => {
-        e.stopPropagation();
-        const open = toggle.getAttribute('aria-expanded') !== 'true';
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-        nav.classList.toggle('is-open', open);
-      });
-      on(window, 'resize', () => !mobile() && closeMobile());
-    }
-    return () => off.forEach((f) => f());
-  }, [ref]);
 }
 
 /* A featured role (reference `.cr-card`): the whole card links to the role. A TIR role names its

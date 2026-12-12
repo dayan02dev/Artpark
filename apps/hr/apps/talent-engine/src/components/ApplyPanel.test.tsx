@@ -68,14 +68,14 @@ describe('ApplyPanel — three apply states (CS3.5)', () => {
     await user.click(await screen.findByRole('button', { name: /Sign in to apply/i }));
 
     // We're on SignIn now.
-    expect(await screen.findByText("Let's get you in.")).toBeInTheDocument();
+    expect(await screen.findByText(/One Sign-on for/)).toBeInTheDocument();
 
     // Complete the OTP flow (the test stub accepts 123456 for any well-formed email).
     await user.type(screen.getByLabelText(/email/i), 'returning@example.com');
-    await user.click(screen.getByRole('button', { name: /continue with email/i }));
+    await user.click(screen.getByRole('button', { name: /email me a code/i }));
     await screen.findByLabelText(/6-digit code/i);
     await user.type(screen.getByLabelText(/6-digit code/i), '123456');
-    await user.click(screen.getByRole('button', { name: /verify & continue/i }));
+    await user.click(screen.getByRole('button', { name: /^sign in/i }));
 
     // Landed back on THIS job (not dumped on Browse / the wizard) — the role heading is shown again.
     expect(await screen.findByRole('heading', { name: 'Product Designer' })).toBeInTheDocument();
