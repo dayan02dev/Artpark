@@ -160,7 +160,7 @@ export function SignIn(): JSX.Element {
                   autoComplete="one-time-code"
                   autoFocus
                   aria-describedby="signin-code-help"
-                  style={{ letterSpacing: '0.4em' }}
+                  style={code ? { letterSpacing: '0.4em' } : undefined}
                 />
               )}
               <div style={{ textAlign: 'center' }}>
