@@ -35,7 +35,7 @@ export function useMyProfile(enabled = true) {
   });
 }
 
-/** Start (or complete) the draft: records DPDP consent + optional identity on the OTP-minted shell. */
+/** Start (or complete) the draft: records DPDP consent + optional identity on the sign-in-minted shell. */
 export function useCreateDraft() {
   const qc = useQueryClient();
   return useMutation<CandidateProfile, Error, CandidateDraftCreate>({

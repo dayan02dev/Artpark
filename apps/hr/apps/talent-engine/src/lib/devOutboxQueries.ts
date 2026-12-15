@@ -4,8 +4,8 @@ import { api } from './apiClient';
 
 /**
  * The dev-only mock-email outbox (3.B.1): GET /ops/outbox. Backs the DevOutbox viewer so every
- * automated email (application confirm / shortlisted / rejection / OTP metadata) is inspectable in a
- * demo. The server gates this to dev (404 in production, and OTP bodies are redacted server-side).
+ * automated email (application confirm / shortlisted / rejection) is inspectable in a demo. The
+ * server gates this to dev (404 in production; bodies of historic sign-in-code rows are redacted).
  * A short poll interval keeps the viewer fresh as decisions fire during a demo.
  */
 export function useOutbox(enabled = true): UseQueryResult<OutboxMessage[]> {

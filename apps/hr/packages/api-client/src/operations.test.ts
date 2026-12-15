@@ -81,11 +81,13 @@ describe('operation registry drift guard (client ↔ contract)', () => {
     // 64 = 63 + generateJdFromDocument (1.21.0 — the TIR uploads a JD doc instead of the prompt).
     // 65 = 64 + deleteRole (1.23.0 — permanent role delete alongside the reversible close).
     // 68 = 65 + getTirSummary (1.24.0) + getPipelineSummary + getApplicationsTimeline (1.25.0).
-    expect(contractOps.length).toBe(68);
+    // 66 = 68 − candidate OTP request/verify − googleSignIn − getLatestOtp + exchangeSession +
+    //      requestStaffOtp (1.27.0 — single login).
+    expect(contractOps.length).toBe(66);
     expect(new Set(contractOps.map((o) => o.operationId)).size).toBe(contractOps.length);
     const stubCount = contractOps.filter((o) => V1_1_SUFFIX.test(o.operationId)).length;
     expect(stubCount).toBe(5);
-    expect(contractOps.length - stubCount).toBe(63); // +3 dashboard reads (1.24.0–1.25.0)
+    expect(contractOps.length - stubCount).toBe(61); // single login (1.27.0)
   });
 
   it('covers every v1 (non-stub) contract operation with the same method + path', () => {

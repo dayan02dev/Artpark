@@ -5,7 +5,11 @@ import { renderApp } from '../test-utils';
 import { App } from '../App';
 import { ApplyPanel } from './ApplyPanel';
 import { saveSession } from '../auth/session';
-import { seedCandidateProfile } from '../test-support/handlers';
+import {
+  RETURNING_EMAIL,
+  RETURNING_PASSWORD,
+  seedCandidateProfile,
+} from '../test-support/handlers';
 import type { AuthSession } from '@artpark/shared-types';
 
 /**
@@ -13,7 +17,7 @@ import type { AuthSession } from '@artpark/shared-types';
  * three honest states and NEVER a dead Apply button:
  *   • signed in + live profile   → "Apply with your profile" (real FIT).
  *   • signed in, NO live profile → "Create your profile to apply" → the wizard.
- *   • not signed in              → "Sign in to apply" → SignIn → back to THIS job after verify.
+ *   • not signed in              → "Sign in to apply" → SignIn → back to THIS job after sign-in.
  * Driven against the full App + stateful MSW store (roles fixture provides rol_product_designer).
  */
 
@@ -60,7 +64,7 @@ describe('ApplyPanel — three apply states (CS3.5)', () => {
     expect(await screen.findByText("Let's build your profile.")).toBeInTheDocument();
   });
 
-  it('a NOT-signed-in visitor is sent to sign in and lands BACK on the job after verifying', async () => {
+  it('a NOT-signed-in visitor is sent to sign in and lands BACK on the job after signing in', async () => {
     const user = userEvent.setup();
     renderApp(<App />, { route: JOB });
 
@@ -70,12 +74,10 @@ describe('ApplyPanel — three apply states (CS3.5)', () => {
     // We're on SignIn now.
     expect(await screen.findByText(/One Sign-on for/)).toBeInTheDocument();
 
-    // Complete the OTP flow (the test stub accepts 123456 for any well-formed email).
-    await user.type(screen.getByLabelText(/email/i), 'returning@example.com');
-    await user.click(screen.getByRole('button', { name: /email me a code/i }));
-    await screen.findByLabelText(/6-digit code/i);
-    await user.type(screen.getByLabelText(/6-digit code/i), '123456');
-    await user.click(screen.getByRole('button', { name: /^sign in/i }));
+    // Sign in with the stub's returning account (email + password).
+    await user.type(screen.getByLabelText('Email'), RETURNING_EMAIL);
+    await user.type(screen.getByLabelText('Password'), RETURNING_PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
     // Landed back on THIS job (not dumped on Browse / the wizard) — the role heading is shown again.
     expect(await screen.findByRole('heading', { name: 'Product Designer' })).toBeInTheDocument();

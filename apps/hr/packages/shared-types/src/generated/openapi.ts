@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/auth/candidate/otp/request": {
+    "/auth/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -14,19 +14,26 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Request a login OTP for a candidate email
-         * @description Sends a one-time code to the email via the mock mailer, which writes it to the dev
-         *     outbox (`GET /ops/outbox`). Always returns 200 for a well-formed email to avoid
-         *     account enumeration. Rate-limited server-side.
+         * Exchange an ARTPARK identity (Supabase) access token for a portal session
+         * @description Single login (contract 1.27.0). Every ARTPARK portal shares ONE identity: the Supabase Auth
+         *     project behind the ARTPARK identity API (`/auth/request-otp`, `/auth/verify-otp`,
+         *     `/auth/sign-in-password`, `/auth/set-password` on the AP_os API). The browser signs in there,
+         *     then posts the Supabase access token here. The server verifies the token with Supabase and
+         *     resolves the portal principal:
+         *       • `portal: careers` → the candidate linked to this identity (by `auth_user_id`, else by the
+         *         verified email, which links it). A first sign-in creates the candidate shell.
+         *       • `portal: hiring` → the staff `users` row linked the same way. No staff row (or a disabled
+         *         persona) → 403 `NO_PORTAL_ACCESS`; a hiring sign-in never creates staff.
+         *     503 when the identity provider is not configured or unreachable.
          */
-        post: operations["requestCandidateOtp"];
+        post: operations["exchangeSession"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/auth/candidate/otp/verify": {
+    "/auth/hr/otp/request": {
         parameters: {
             query?: never;
             header?: never;
@@ -36,10 +43,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Verify a candidate OTP and issue a token
-         * @description Exchanges a valid email + OTP code for a candidate JWT. Rate-limited server-side.
+         * Email a hiring-staff member a 6-digit sign-in code
+         * @description For backend-issued staff (HR, TIR hiring managers) signing in for the first time without a
+         *     password, or after forgetting it. The staff member's ARTPARK identity is issued first if it
+         *     doesn't exist yet, then the identity provider emails the code; the browser verifies it at the
+         *     identity API and finishes at `POST /auth/session` (or sets a password, then `POST
+         *     /auth/hr/login`). Always 200 for a well-formed email — no account enumeration; nothing is sent
+         *     to an email with no staff row. Rate-limited per IP + email.
          */
-        post: operations["verifyCandidateOtp"];
+        post: operations["requestStaffOtp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -56,30 +68,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * HR staff login (email + password)
-         * @description Authenticates an HR staff member and issues an `hr` JWT. Rate-limited server-side.
+         * Hiring-portal staff login (email + password)
+         * @description Signs in hiring-portal staff (HR, TIR hiring managers). The password is checked against the
+         *     member's ARTPARK identity first, then against the HR-issued password on the staff row, so
+         *     existing staff keep their password. An HR-password sign-in issues the member's identity with
+         *     that password copied in; once the identity password is the one in use, the HR-issued one is
+         *     dropped. The persona comes from the staff row. 403 `NO_PORTAL_ACCESS` when the identity
+         *     password is right but the account is not hiring staff. Rate-limited server-side.
          */
         post: operations["hrLogin"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/google": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sign in with Google (ID token)
-         * @description Verifies a Google ID token server-side and issues a JWT session. The verified email is mapped to a persona: a configured staff allowlist (or staff domain) yields an `hr` session bound to the existing staff `users` row; everyone else becomes a `candidate` (the shell is created on first sign-in, like OTP verify). Rate-limited. Returns 503 when Google sign-in is not configured on the server, 401 for an invalid/unverified token or a staff email with no user row.
-         */
-        post: operations["googleSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1333,40 +1330,17 @@ export interface paths {
         };
         /**
          * Dev-only mock email outbox
-         * @description Returns the mock mailer's outbox (automated status emails + OTP metadata). Dev/demo only
+         * @description Returns the mock mailer's outbox (automated status emails). Dev/demo only
          *     — backs the FounderInbox viewer. Returns `404` when `NODE_ENV=production` (the route is
          *     not mounted in production).
          *
          *     SECURITY: `kind: 'otp'` messages are returned WITHOUT their `body` — the OTP plaintext is
-         *     never exposed here, even in dev, since this route is unauthenticated. To read the actual
-         *     code for the SignIn dev hint, use `GET /ops/dev/latest-otp` (also dev-only). Status emails
-         *     keep their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
+         *     never exposed here, even in dev, since this route is unauthenticated. `otp` rows are
+         *     historic: sign-in codes now come from the ARTPARK identity provider. Status emails keep
+         *     their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
          *     contract-legal.
          */
         get: operations["getOutbox"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ops/dev/latest-otp": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Dev-only latest OTP code for an email
-         * @description Returns the most recent OTP plaintext code sent to `email`, so the candidate SignIn screen
-         *     can surface it without a real inbox. DEV-ONLY: returns `404` when `NODE_ENV=production`
-         *     (the route is not reachable in production). This is the single seam through which the OTP
-         *     plaintext leaves the server; `/ops/outbox` redacts it. `404` when no OTP exists for `email`.
-         */
-        get: operations["getLatestOtp"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1509,22 +1483,20 @@ export interface components {
         };
         OtpRequestResult: {
             sent: boolean;
-            /** @description Present only in dev — how to find the code (the outbox), never the code. */
-            devHint?: string;
         };
-        OtpVerify: {
-            /** Format: email */
-            email: string;
-            code: string;
+        SessionExchange: {
+            /** @description The Supabase access token from the ARTPARK identity API sign-in. */
+            accessToken: string;
+            /**
+             * @description Which portal the session is for (decides candidate vs staff resolution).
+             * @enum {string}
+             */
+            portal: "careers" | "hiring";
         };
         HrLogin: {
             /** Format: email */
             email: string;
             password: string;
-        };
-        /** @description The Google ID token (JWT) obtained by the browser from Google Identity Services. */
-        GoogleSignIn: {
-            idToken: string;
         };
         /**
          * @description WTW job family — the exact set from the v8 hiring file (`JOB_FAMILIES`). These are frozen
@@ -2912,7 +2884,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description A configured-optional feature is not available (e.g. Google sign-in not configured). */
+        /** @description A configured-optional feature is not available (e.g. the identity provider is not configured). */
         ServiceUnavailable: {
             headers: {
                 [name: string]: unknown;
@@ -2935,7 +2907,36 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    requestCandidateOtp: {
+    exchangeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionExchange"];
+            };
+        };
+        responses: {
+            /** @description Portal session issued for the resolved principal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    requestStaffOtp: {
         parameters: {
             query?: never;
             header?: never;
@@ -2948,7 +2949,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description OTP dispatched (code is in the dev outbox). */
+            /** @description Handled (a code was sent if the email belongs to hiring staff). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2959,33 +2960,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             429: components["responses"]["TooManyRequests"];
-        };
-    };
-    verifyCandidateOtp: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OtpVerify"];
-            };
-        };
-        responses: {
-            /** @description Token issued for the candidate principal. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthSession"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     hrLogin: {
@@ -3012,35 +2987,8 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
-        };
-    };
-    googleSignIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GoogleSignIn"];
-            };
-        };
-        responses: {
-            /** @description Token issued for the resolved principal (candidate or staff). */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthSession"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
         };
     };
     refreshToken: {
@@ -4648,41 +4596,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Not available in production (route disabled when NODE_ENV=production). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getLatestOtp: {
-        parameters: {
-            query: {
-                email: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The latest OTP code for the email. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The plaintext one-time code (4–8 digits). */
-                        code: string;
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            /** @description No OTP for that email, or not available in production. */
             404: {
                 headers: {
                     [name: string]: unknown;

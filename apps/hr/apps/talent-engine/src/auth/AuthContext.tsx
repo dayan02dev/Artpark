@@ -19,7 +19,7 @@ interface AuthContextValue {
   session: AuthSession | null;
   principal: Principal | null;
   isSignedIn: boolean;
-  /** Persist a freshly-issued session (from OTP verify) and flip the app to signed-in. */
+  /** Persist a freshly-issued session (POST /auth/session) and flip the app to signed-in. */
   signIn: (session: AuthSession) => void;
   signOut: () => void;
 }

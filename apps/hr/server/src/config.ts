@@ -63,16 +63,17 @@ const EnvSchema = z
     SMTP_PASS: optionalStr(),
     // The From header for real sends; defaults to SMTP_USER when unset.
     SMTP_FROM: optionalStr(),
-    // --- Google OAuth sign-in ---
-    // The OAuth 2.0 Web client ID (the token `aud` we accept). When unset, Google sign-in is disabled
-    // (the endpoint 503s) but OTP/password login is unaffected — fallback-safe.
-    GOOGLE_CLIENT_ID: optionalStr(),
-    // Comma-separated staff Google emails that receive HR access on Google sign-in. Everyone else
-    // who signs in with Google becomes a candidate. Matched case-insensitively.
-    STAFF_GOOGLE_EMAILS: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
-    // Optional: a domain (e.g. "artpark.in") whose Google accounts are treated as staff. Applied in
-    // ADDITION to the explicit email allowlist. Leave unset to allowlist by email only.
-    STAFF_GOOGLE_DOMAIN: optionalStr(),
+    // --- ARTPARK single login (the Supabase Auth project behind the ARTPARK identity API) ---
+    // The project URL + its PUBLIC anon key. `POST /auth/session` verifies a browser's Supabase
+    // access token against `${SUPABASE_URL}/auth/v1/user`. Either unset → single login is off (that
+    // endpoint 503s); every other endpoint is unaffected.
+    SUPABASE_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
+    SUPABASE_ANON_KEY: optionalStr(),
+    // The ARTPARK identity API (AP_os) and the shared secret for its `POST /auth/provision`: how
+    // HR-issued staff get their single-login account on first hiring sign-in. Either unset → staff
+    // still sign in with their HR password; their identity is just not issued yet.
+    IDENTITY_API_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
+    HR_PROVISION_KEY: optionalStr(),
   })
   .transform((env) => ({
     ...env,
@@ -106,15 +107,12 @@ function loadConfig(): {
     pass: string | undefined;
     from: string | undefined;
   };
-  /** Google OAuth sign-in config. `GOOGLE.enabled` is true only when a client id is configured. */
-  GOOGLE: {
-    enabled: boolean;
-    clientId: string | undefined;
-    /** Normalized (lowercased) staff email allowlist. */
-    staffEmails: string[];
-    /** Normalized (lowercased) staff domain, or undefined. */
-    staffDomain: string | undefined;
-  };
+  /**
+   * ARTPARK single-login identity provider (Supabase Auth). Enabled only when BOTH the project URL
+   * (trailing slash trimmed) and the anon key are set.
+   */
+  SUPABASE: { enabled: true; url: string; anonKey: string } | { enabled: false };
+  IDENTITY_PROVISION: { enabled: true; url: string; key: string } | { enabled: false };
 } {
   const parsed = EnvSchema.safeParse(process.env);
   if (!parsed.success) {
@@ -144,15 +142,22 @@ function loadConfig(): {
       pass: env.SMTP_PASS,
       from: env.SMTP_FROM ?? env.SMTP_USER,
     },
-    GOOGLE: {
-      enabled: Boolean(env.GOOGLE_CLIENT_ID),
-      clientId: env.GOOGLE_CLIENT_ID,
-      staffEmails: (env.STAFF_GOOGLE_EMAILS ?? '')
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter((e) => e.length > 0),
-      staffDomain: env.STAFF_GOOGLE_DOMAIN?.trim().toLowerCase(),
-    },
+    SUPABASE:
+      env.SUPABASE_URL && env.SUPABASE_ANON_KEY
+        ? {
+            enabled: true,
+            url: env.SUPABASE_URL.replace(/\/+$/, ''),
+            anonKey: env.SUPABASE_ANON_KEY,
+          }
+        : { enabled: false },
+    IDENTITY_PROVISION:
+      env.IDENTITY_API_URL && env.HR_PROVISION_KEY
+        ? {
+            enabled: true,
+            url: env.IDENTITY_API_URL.replace(/\/+$/, ''),
+            key: env.HR_PROVISION_KEY,
+          }
+        : { enabled: false },
   };
 }
 

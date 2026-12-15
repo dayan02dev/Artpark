@@ -3,20 +3,20 @@ import type {
   Application,
   AuthSession,
   CandidateProfile,
-  OtpRequest,
-  OtpRequestResult,
-  OtpVerify,
   OutboxMessage,
   Principal,
   PublicRole,
+  SessionExchange,
 } from '@artpark/shared-types';
+import { IDENTITY_API_URL } from '../lib/apiClient';
 import { TEST_PUBLIC_ROLES } from './roles.fixture';
 
 /**
  * TEST-ONLY network stubs. These are NOT the old dev mocks (those stood in for an unbuilt backend
  * and were deleted when 1.A.1/1.A.2 merged). These live under test-support/ and exist only so the
  * component unit tests are hermetic — they never run a real server. They mirror the real endpoints'
- * contract shapes; integration coverage of the real server lives in the server workspace.
+ * contract shapes (and, for sign-in, the shared identity API's); integration coverage of the real
+ * server lives in the server workspace.
  */
 
 const BASE = '*/api/v1';
@@ -63,59 +63,142 @@ export function seedOutbox(messages: OutboxMessage[]): void {
   outbox = messages;
 }
 
+// The shared identity API (single login — AP_os over Supabase Auth): email → password (null = never
+// set). Any well-formed email can get a code; OTP_CODE verifies it and creates the account without a
+// password. RETURNING_EMAIL already has RETURNING_PASSWORD. As in Supabase, setting a password revokes
+// every access token issued before it, so exchanging a pre-set-password token gets a 401 here. Reset
+// between tests.
+export const RETURNING_EMAIL = 'returning@example.com';
+export const RETURNING_PASSWORD = 'Returning#2026';
+let identityPasswords = new Map<string, string | null>([[RETURNING_EMAIL, RETURNING_PASSWORD]]);
+let liveAccessTokens = new Map<string, string>(); // access token → account email
+let tokenSeq = 0;
+export function resetIdentity(): void {
+  identityPasswords = new Map([[RETURNING_EMAIL, RETURNING_PASSWORD]]);
+  liveAccessTokens = new Map();
+}
+
+/** A verify-otp / sign-in-password response for `email`, registering its access token as live. */
+function issueTokens(email: string) {
+  tokenSeq += 1;
+  const accessToken = `sb-access-${tokenSeq}`;
+  liveAccessTokens.set(accessToken, email);
+  return {
+    access_token: accessToken,
+    refresh_token: `sb-refresh-${tokenSeq}`,
+    user: { id: `sb_${email}`, email },
+  };
+}
+
+/** The account behind the request's live bearer token, if any. */
+function bearerEmail(request: Request): string | undefined {
+  const token = request.headers.get('Authorization')?.replace(/^Bearer /, '');
+  return token ? liveAccessTokens.get(token) : undefined;
+}
+
 export const handlers = [
-  http.post(`${BASE}/auth/candidate/otp/request`, async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as OtpRequest | null;
-    if (!isEmail(body?.email)) {
+  // ── identity API ──
+  http.post(`${IDENTITY_API_URL}/auth/request-otp`, async ({ request }) => {
+    const body = (await request.json().catch(() => null)) as {
+      email?: unknown;
+      app?: unknown;
+    } | null;
+    if (!isEmail(body?.email) || body?.app !== 'careers') {
       return HttpResponse.json(
-        { error: { code: 'VALIDATION_ERROR', message: 'A valid email is required.' } },
-        { status: 400 },
+        { detail: [{ loc: ['body'], msg: 'A valid email and app are required.' }] },
+        { status: 422 },
       );
     }
-    const result: OtpRequestResult = {
-      sent: true,
-      devHint: 'Dev only: code available at GET /ops/dev/latest-otp?email=.',
-    };
-    return HttpResponse.json(result, { status: 200 });
+    return HttpResponse.json({
+      ok: true,
+      message: 'If this email is registered, an OTP has been sent.',
+    });
   }),
 
-  http.post(`${BASE}/auth/candidate/otp/verify`, async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as OtpVerify | null;
-    if (!isEmail(body?.email) || typeof body?.code !== 'string') {
+  http.post(`${IDENTITY_API_URL}/auth/verify-otp`, async ({ request }) => {
+    const body = (await request.json().catch(() => null)) as {
+      email?: unknown;
+      token?: unknown;
+    } | null;
+    const email = body?.email;
+    if (!isEmail(email) || body?.token !== OTP_CODE) {
       return HttpResponse.json(
-        { error: { code: 'VALIDATION_ERROR', message: 'Email and code are required.' } },
-        { status: 400 },
-      );
-    }
-    if (body.code !== OTP_CODE) {
-      return HttpResponse.json(
-        { error: { code: 'UNAUTHORIZED', message: 'That code is not valid. Try again.' } },
+        { error: { code: 'otp_invalid', message: 'Invalid or expired OTP.' } },
         { status: 401 },
       );
     }
-    const principal = candidatePrincipal('can_test_1');
+    if (!identityPasswords.has(email)) identityPasswords.set(email, null);
+    return HttpResponse.json(issueTokens(email));
+  }),
+
+  http.post(`${IDENTITY_API_URL}/auth/sign-in-password`, async ({ request }) => {
+    const body = (await request.json().catch(() => null)) as {
+      email?: unknown;
+      password?: unknown;
+    } | null;
+    const email = body?.email;
+    const stored = typeof email === 'string' ? identityPasswords.get(email) : undefined;
+    if (typeof email !== 'string' || !stored || stored !== body?.password) {
+      return HttpResponse.json(
+        { error: { code: 'invalid_credentials', message: 'Invalid email or password.' } },
+        { status: 401 },
+      );
+    }
+    return HttpResponse.json(issueTokens(email));
+  }),
+
+  http.get(`${IDENTITY_API_URL}/auth/me`, ({ request }) => {
+    const email = bearerEmail(request);
+    if (!email) return HttpResponse.json({ detail: 'Invalid or expired token' }, { status: 401 });
+    return HttpResponse.json({
+      id: `sb_${email}`,
+      email,
+      password_set: identityPasswords.get(email) != null,
+    });
+  }),
+
+  http.post(`${IDENTITY_API_URL}/auth/set-password`, async ({ request }) => {
+    const email = bearerEmail(request);
+    if (!email) return HttpResponse.json({ detail: 'Invalid or expired token' }, { status: 401 });
+    const body = (await request.json().catch(() => null)) as { password?: unknown } | null;
+    if (typeof body?.password !== 'string') {
+      return HttpResponse.json(
+        { detail: [{ loc: ['body', 'password'], msg: 'Field required' }] },
+        { status: 422 },
+      );
+    }
+    identityPasswords.set(email, body.password);
+    for (const [token, owner] of liveAccessTokens) {
+      if (owner === email) liveAccessTokens.delete(token);
+    }
+    return HttpResponse.json({ ok: true, message: 'Password updated.' });
+  }),
+
+  // ── POST /auth/session — a live identity token → the careers (candidate) session ──
+  http.post(`${BASE}/auth/session`, async ({ request }) => {
+    const body = (await request.json().catch(() => null)) as SessionExchange | null;
+    if (body?.portal !== 'careers') {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'portal must be careers here.' } },
+        { status: 400 },
+      );
+    }
+    if (!liveAccessTokens.has(body.accessToken)) {
+      return HttpResponse.json(
+        { error: { code: 'UNAUTHORIZED', message: 'Invalid or expired sign-in' } },
+        { status: 401 },
+      );
+    }
     const session: AuthSession = {
       token: 'test.can_test_1.token',
       expiresAt: '2999-01-01T00:00:00.000Z',
-      principal,
+      principal: candidatePrincipal('can_test_1'),
     };
     return HttpResponse.json(session, { status: 200 });
   }),
 
   // Dev-only outbox viewer source (3.B.1). The real server 404s this in production + redacts OTP bodies.
   http.get(`${BASE}/ops/outbox`, () => HttpResponse.json(outbox, { status: 200 })),
-
-  // Dev-only OTP-code seam the SignIn dev hint reads from (`/ops/outbox` redacts OTP bodies now).
-  http.get(`${BASE}/ops/dev/latest-otp`, ({ request }) => {
-    const email = new URL(request.url).searchParams.get('email');
-    if (!isEmail(email)) {
-      return HttpResponse.json(
-        { error: { code: 'VALIDATION_ERROR', message: 'A valid email is required.' } },
-        { status: 400 },
-      );
-    }
-    return HttpResponse.json({ code: OTP_CODE }, { status: 200 });
-  }),
 
   // ── candidate profile wizard (stateful) ──
   http.get(`${BASE}/candidates/me`, () => {

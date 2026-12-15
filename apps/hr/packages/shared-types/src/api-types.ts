@@ -34,9 +34,8 @@ export type Principal = Schemas['Principal'];
 export type AuthSession = Schemas['AuthSession'];
 export type OtpRequest = Schemas['OtpRequest'];
 export type OtpRequestResult = Schemas['OtpRequestResult'];
-export type OtpVerify = Schemas['OtpVerify'];
+export type SessionExchange = Schemas['SessionExchange'];
 export type HrLogin = Schemas['HrLogin'];
-export type GoogleSignIn = Schemas['GoogleSignIn'];
 
 // ── taxonomy & role enums ──
 export type JobFamily = Schemas['JobFamily'];
@@ -168,9 +167,8 @@ type AliasedSchemaNames =
   | 'AuthSession'
   | 'OtpRequest'
   | 'OtpRequestResult'
-  | 'OtpVerify'
+  | 'SessionExchange'
   | 'HrLogin'
-  | 'GoogleSignIn'
   | 'JobFamily'
   | 'SubFamily'
   | 'WorkMode'

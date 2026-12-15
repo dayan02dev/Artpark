@@ -12,7 +12,7 @@ import { DevOutbox } from './pages/DevOutbox';
 
 /**
  * The Talent Engine shell: Header + routed page + Footer. Public reads (Landing, Browse, JobDetail) +
- * SignIn (real candidate OTP) + the 6-step ProfileWizard (`/profile`, 2.B.1/2.B.2) + apply-with-profile
+ * SignIn (ARTPARK single login) + the 6-step ProfileWizard (`/profile`, 2.B.1/2.B.2) + apply-with-profile
  * on JobDetail and MyApplications (`/applications`, 2.B.4).
  *
  * `/outbox` is a DEV-ONLY email viewer (3.B.1) — the route is mounted only when `import.meta.env.DEV`

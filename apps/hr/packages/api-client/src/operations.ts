@@ -35,10 +35,9 @@ export type ClientOperationId = Exclude<
 /** The registry. Keys are validated against `operations`; paths against `paths`. */
 export const OPERATIONS: Readonly<Record<ClientOperationId, OperationInfo>> = {
   // auth
-  requestCandidateOtp: { method: 'post', path: '/auth/candidate/otp/request' },
-  verifyCandidateOtp: { method: 'post', path: '/auth/candidate/otp/verify' },
+  exchangeSession: { method: 'post', path: '/auth/session' },
+  requestStaffOtp: { method: 'post', path: '/auth/hr/otp/request' },
   hrLogin: { method: 'post', path: '/auth/hr/login' },
-  googleSignIn: { method: 'post', path: '/auth/google' },
   refreshToken: { method: 'post', path: '/auth/refresh' },
   getMe: { method: 'get', path: '/auth/me' },
   // roles (HR)
@@ -114,7 +113,6 @@ export const OPERATIONS: Readonly<Record<ClientOperationId, OperationInfo>> = {
   getPipelineSummary: { method: 'get', path: '/dashboard/pipeline-summary' },
   getApplicationsTimeline: { method: 'get', path: '/dashboard/applications-timeline' },
   getOutbox: { method: 'get', path: '/ops/outbox' },
-  getLatestOtp: { method: 'get', path: '/ops/dev/latest-otp' },
 };
 
 /** The v1.1 stub operation ids the client intentionally does NOT cover (asserted by the drift test). */

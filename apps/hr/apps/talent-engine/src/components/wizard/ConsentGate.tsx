@@ -1,5 +1,5 @@
 /**
- * ConsentGate — the wizard entry. A candidate signs in via OTP (which mints a shell), then lands here
+ * ConsentGate — the wizard entry. A candidate signs in (the first sign-in mints a shell), then lands here
  * to capture DPDP consent + their name before the 6 steps. This is the `POST /candidates` draft-start
  * (consent MUST be true, per the contract). Copy mirrors the v8 "Create your profile" intent.
  */

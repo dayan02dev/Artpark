@@ -5,7 +5,7 @@
  * screen and is only persisted when the candidate confirms (invariant #4 — never auto-submitted).
  * "Make my profile live" calls the real go-live, then ProfileDone.
  *
- * A candidate reaches this at `/profile` after OTP sign-in. If they have no profile row yet we capture
+ * A candidate reaches this at `/profile` after signing in. If they have no profile row yet we capture
  * DPDP consent + name first (POST /candidates), then run the steps. A candidate whose profile is
  * already live is sent to Browse (their matched feed) rather than re-running the wizard.
  */

@@ -1,41 +1,49 @@
 /**
- * Auth orchestration — candidate email-OTP, HR staff login, refresh, and the `AuthSession` builder.
+ * Auth orchestration — the single-login session exchange, refresh, and the `AuthSession` builder.
  * This layer contains NO SQL (that lives in repositories/) and NO HTTP concerns (routes handle
- * status/validation). It composes repos + the mock mailer + jwt + audit, and returns plain results
- * or throws an `ApiError` the route/error-middleware renders.
+ * status/validation; `auth/identity.ts` verifies the identity token with Supabase). It composes
+ * repos + jwt + audit, and returns plain results or throws an `ApiError` the route/error-middleware
+ * renders.
  *
- * Security posture:
- *   • No account enumeration — OTP request always succeeds for a well-formed email; login failures
- *     are a single generic 401 regardless of whether the email exists.
- *   • Only OTP codes/passwords HASHES are stored; the OTP plaintext lives only in the dev outbox.
- *   • Login is gated to CAN-map-enabled personas (v1: hr + candidate).
+ * Single login: every ARTPARK portal shares ONE identity (the Supabase Auth project behind the ARTPARK
+ * identity API), which owns the credentials (email OTP, passwords). A verified identity resolves to a
+ * principal purely by the portal signed into: careers → a candidate, hiring → a staff `users` row.
+ * Rows are matched by their linked `auth_user_id`, else by the verified email (which links them), so a
+ * later email change at the identity provider keeps the same row.
+ *
+ * Hiring staff are issued by the backend (create-admin-login / create-tir-login), with an HR password.
+ * That password keeps working: on a staff sign-in the identity password is tried first, then the HR
+ * hash, and a matching HR password gets the member's identity issued (`provisionIdentity`) with that
+ * same password copied in. Once the identity password is what signs them in, the HR hash is dropped.
  */
-import type { AuthSession as ContractAuthSession } from '@artpark/shared-types';
+import type { AuthSession as ContractAuthSession, SessionExchange } from '@artpark/shared-types';
 import type { Db } from '../db/index.js';
 import { ApiError } from '../http/errors.js';
 import { writeAudit } from '../audit/audit-log.js';
 import { isPersonaEnabled, capabilitiesFor } from '../auth/can.js';
 import { issueToken } from '../auth/jwt.js';
-import { hashPassword, verifyPassword } from '../auth/password.js';
-import { generateOtp, hashOtp, verifyOtp, OTP_TTL_MS, OTP_MAX_ATTEMPTS } from '../auth/otp.js';
-import type { Persona, Principal } from '../auth/principal.js';
-import { nowIso } from '../db/ids.js';
 import {
-  insertOtp,
-  latestActiveOtp,
-  incrementAttempts,
-  consumeOtp,
-} from '../repositories/otp.repo.js';
-import { findUserByEmail } from '../repositories/users.repo.js';
-import { findCandidateByEmail, createCandidateShell } from '../repositories/candidates.repo.js';
-import { sendMail } from '../integrations/mailer.js';
-import { config } from '../config.js';
-import { verifyGoogleIdToken } from '../auth/google.js';
-
-/** Normalize an email for storage/lookup (case-insensitive, trimmed). */
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
+  provisionIdentity,
+  sendIdentityOtp,
+  signInWithIdentityPassword,
+  type IdentityUser,
+} from '../auth/identity.js';
+import { hashPassword, verifyPassword } from '../auth/password.js';
+import type { Persona, Principal } from '../auth/principal.js';
+import { logError } from '../logger.js';
+import {
+  clearUserPasswordHash,
+  findUserByAuthUserId,
+  findUserByEmail,
+  setUserAuthUserId,
+  type UserRow,
+} from '../repositories/users.repo.js';
+import {
+  createCandidateShell,
+  findCandidateByAuthUserId,
+  findCandidateByEmail,
+  setCandidateAuthUserId,
+} from '../repositories/candidates.repo.js';
 
 /** The contract `AuthSession` shape returned by every issue/refresh path. */
 export type AuthSession = ContractAuthSession;
@@ -51,239 +59,220 @@ export function buildAuthSession(persona: Persona, sub: string): AuthSession {
   return { token, expiresAt, principal };
 }
 
-// ─────────────────────────── candidate OTP ───────────────────────────
+// ─────────────────────────── single-login exchange ───────────────────────────
 
 /**
- * Request an OTP for a candidate email: generate a code, store its hash with a TTL, and "email" it
- * (to the dev outbox). Always returns success for a well-formed email (no enumeration). The
- * plaintext code is ONLY in the outbox body. Writes an audit row.
+ * Staff personas the hiring portal admits, further gated by the CAN map (`isPersonaEnabled`): a
+ * retired persona (finance, 1.18.0) or a v1.1 one (interviewer/marketing) is refused.
  */
-export function requestCandidateOtp(
+const HIRING_PORTAL_PERSONAS: readonly Persona[] = ['hr', 'finance', 'hiring_manager'];
+
+const NO_HIRING_ACCESS =
+  "This account doesn't have access to the hiring portal. Ask ARTPARK HR to add you.";
+
+/**
+ * Exchange a verified identity (see `fetchIdentityUser`) for a portal session.
+ *   • careers → the candidate linked to the identity, else the one with its verified email (linked
+ *     now), else a fresh candidate shell linked to it.
+ *   • hiring → the staff user resolved the same way. No staff row, or a persona the hiring portal
+ *     doesn't admit → 403 `NO_PORTAL_ACCESS` (audited); a hiring sign-in never creates staff.
+ * Writes audit rows for every link, creation, sign-in, and denial.
+ */
+export function exchangeIdentitySession(
   db: Db,
-  rawEmail: string,
-  isProduction: boolean,
-): { sent: true; devHint?: string } {
-  const email = normalizeEmail(rawEmail);
-  const code = generateOtp();
-  const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
-
-  insertOtp(db, { email, codeHash: hashOtp(code), expiresAt });
-  sendMail(db, {
-    to: email,
-    subject: 'Your ARTPARK sign-in code',
-    body: `Your one-time sign-in code is ${code}. It expires in 10 minutes.`,
-    kind: 'otp',
-  });
-  writeAudit(db, {
-    actorId: null,
-    persona: 'candidate',
-    action: 'otp.requested',
-    entityType: 'email',
-    entityId: email,
-  });
-
-  return isProduction
-    ? { sent: true }
-    : { sent: true, devHint: 'Dev only: code available at GET /ops/dev/latest-otp?email=.' };
+  identity: IdentityUser,
+  portal: SessionExchange['portal'],
+): AuthSession {
+  const email = identity.email.trim().toLowerCase();
+  return portal === 'careers'
+    ? candidateSession(db, identity.id, email)
+    : buildAuthSession(...resolveStaff(db, identity.id, email));
 }
 
-/**
- * Verify an OTP and issue a candidate session. Resolves (or creates) the candidate record for the
- * email so the session carries a `candidateId`. Throws 401 on any failure (no enumeration). Writes
- * audit rows (otp.verified, and candidate.created when a shell is minted).
- */
-export function verifyCandidateOtp(db: Db, rawEmail: string, code: string): AuthSession {
-  const email = normalizeEmail(rawEmail);
-  const otp = latestActiveOtp(db, email, nowIso());
-  const invalid = ApiError.unauthorized('Invalid or expired code');
-
-  if (!otp || otp.attempts >= OTP_MAX_ATTEMPTS) throw invalid;
-
-  if (!verifyOtp(code, otp.code_hash)) {
-    incrementAttempts(db, otp.id);
-    throw invalid;
-  }
-
-  // Correct code — consume it (single-use) and establish the candidate.
-  consumeOtp(db, otp.id);
-
-  let candidate = findCandidateByEmail(db, email);
-  if (!candidate) {
-    candidate = createCandidateShell(db, { email });
-    writeAudit(db, {
-      actorId: candidate.id,
-      persona: 'candidate',
-      action: 'candidate.created',
-      entityType: 'candidate',
-      entityId: candidate.id,
-    });
-  }
-
-  writeAudit(db, {
-    actorId: candidate.id,
-    persona: 'candidate',
-    action: 'otp.verified',
-    entityType: 'candidate',
-    entityId: candidate.id,
-  });
-  return buildAuthSession('candidate', candidate.id);
-}
-
-// ─────────────────────────── Google sign-in ───────────────────────────
-
-/**
- * The persona a verified Google email maps to. Staff (hr) when the email is on the configured
- * allowlist OR under the configured staff domain; candidate otherwise. This is the ONLY place the
- * staff-vs-candidate decision is made for Google sign-in, so it can never drift. A staff email that
- * has no `users` row still resolves to `hr` here, but sign-in then fails (no user record to bind) —
- * staff must be provisioned as users first; a Google login can't self-mint an HR account.
- */
-export function googlePersonaFor(email: string): 'hr' | 'candidate' {
-  const e = normalizeEmail(email);
-  if (config.GOOGLE.staffEmails.includes(e)) return 'hr';
-  const domain = config.GOOGLE.staffDomain;
-  if (domain && e.endsWith(`@${domain}`)) return 'hr';
-  return 'candidate';
-}
-
-/**
- * Sign in with a Google ID token. Verifies the token server-side, maps the verified email to a
- * persona (staff allowlist → hr, else candidate), resolves the subject, and issues our normal JWT
- * session. Throws 401 on an invalid/unverified token. For a staff email with no `users` row, throws
- * 401 too (a Google login can't create staff — they must be provisioned first). For a candidate,
- * resolves-or-creates the candidate shell exactly like OTP-verify. Writes audit rows.
- */
-export async function googleSignIn(db: Db, idToken: string): Promise<AuthSession> {
-  if (!config.GOOGLE.enabled) {
-    throw ApiError.serviceUnavailable('Google sign-in is not configured');
-  }
-  const identity = await verifyGoogleIdToken(idToken);
-  if (!identity) throw ApiError.unauthorized('Invalid Google credential');
-
-  const email = normalizeEmail(identity.email);
-  const persona = googlePersonaFor(email);
-
-  if (persona === 'hr') {
-    // Staff must already exist as a user row; Google login binds to it but never creates it.
-    const user = findUserByEmail(db, email);
-    if (!user || !isPersonaEnabled(user.persona)) {
+function candidateSession(db: Db, authUserId: string, email: string): AuthSession {
+  let candidateId = findCandidateByAuthUserId(db, authUserId)?.id;
+  if (!candidateId) {
+    const byEmail = findCandidateByEmail(db, email);
+    if (byEmail) {
+      setCandidateAuthUserId(db, byEmail.id, authUserId);
+      auditLink(db, byEmail.id, 'candidate', byEmail.auth_user_id, authUserId);
+      candidateId = byEmail.id;
+    } else {
+      candidateId = createCandidateShell(db, { email, authUserId }).id;
       writeAudit(db, {
-        actorId: user?.id ?? null,
-        persona: user?.persona ?? null,
-        action: 'google.login_failed',
-        entityType: 'email',
-        entityId: email,
-        payload: { reason: user ? 'persona_not_enabled' : 'no_staff_user' },
+        actorId: candidateId,
+        persona: 'candidate',
+        action: 'candidate.created',
+        entityType: 'candidate',
+        entityId: candidateId,
       });
-      throw ApiError.unauthorized('Invalid Google credential');
     }
-    writeAudit(db, {
-      actorId: user.id,
-      persona: user.persona,
-      action: 'google.login',
-      entityType: 'user',
-      entityId: user.id,
-    });
-    return buildAuthSession(user.persona, user.id);
   }
-
-  // Candidate: resolve or mint the candidate shell (same as OTP-verify).
-  let candidate = findCandidateByEmail(db, email);
-  if (!candidate) {
-    candidate = createCandidateShell(db, { email });
-    writeAudit(db, {
-      actorId: candidate.id,
-      persona: 'candidate',
-      action: 'candidate.created',
-      entityType: 'candidate',
-      entityId: candidate.id,
-    });
-  }
-  writeAudit(db, {
-    actorId: candidate.id,
-    persona: 'candidate',
-    action: 'google.login',
-    entityType: 'candidate',
-    entityId: candidate.id,
-  });
-  return buildAuthSession('candidate', candidate.id);
+  auditLogin(db, candidateId, 'candidate');
+  return buildAuthSession('candidate', candidateId);
 }
 
-// ─────────────────────────── staff login (HR + finance) ───────────────────────────
+function isHiringStaff(user: UserRow): boolean {
+  return HIRING_PORTAL_PERSONAS.includes(user.persona) && isPersonaEnabled(user.persona);
+}
+
+/** The hiring-portal staff row for a verified identity (linking it by email); 403 when none. */
+function resolveStaff(db: Db, authUserId: string, email: string): [Persona, string] {
+  const linked = findUserByAuthUserId(db, authUserId);
+  const user = linked ?? findUserByEmail(db, email);
+  // Denied BEFORE any link is written, so a refused sign-in changes nothing but the audit log.
+  if (!user || !isHiringStaff(user)) {
+    writeAudit(db, {
+      actorId: user?.id ?? null,
+      persona: user?.persona ?? null,
+      action: 'identity.login_denied',
+      entityType: 'email',
+      entityId: email,
+      payload: { reason: user ? 'persona_not_permitted' : 'no_staff_user', authUserId },
+    });
+    throw ApiError.forbidden(NO_HIRING_ACCESS, 'NO_PORTAL_ACCESS');
+  }
+  if (!linked) {
+    setUserAuthUserId(db, user.id, authUserId);
+    auditLink(db, user.id, user.persona, user.auth_user_id, authUserId);
+  }
+  auditLogin(db, user.id, user.persona);
+  return [user.persona, user.id];
+}
+
+// ─────────────────────────── hiring staff sign-in ───────────────────────────
 
 /**
- * A fixed dummy hash verified on the unknown-email / no-hash paths so EVERY login attempt performs
- * one scrypt verification. Without it, "unknown email" would return before any scrypt work while
- * "wrong password" pays the (deliberately expensive) scrypt cost — a timing oracle that leaks
- * account existence, defeating the generic-message design. The password is irrelevant; only the
- * work matters.
+ * Verified on the no-HR-password paths so every failed staff sign-in pays one scrypt verification —
+ * otherwise "unknown email" would answer faster than "wrong password" and leak which emails exist.
  */
 const DUMMY_PASSWORD_HASH = hashPassword('artpark-timing-equalizer');
 
-/**
- * Staff personas that may authenticate via email + password. All are CAN-map-enabled staff. `finance`
- * (1.7.0) and `hiring_manager` (CS3) sign in through the SAME endpoint as HR — the persona is resolved
- * from the user record, not the URL — so every staff portal reuses the staff-login seam without a new
- * endpoint. `interviewer`/`marketing` are still rejected because they are CAN-map-disabled (the
- * `isPersonaEnabled` check below), so this allow-list plus the enabled-check together gate login.
- */
-const PASSWORD_LOGIN_PERSONAS: readonly Persona[] = ['hr', 'finance', 'hiring_manager'];
+const BAD_CREDENTIALS = 'Invalid email or password';
 
 /**
- * Authenticate a staff member (HR or finance) by email + password. A single generic 401 covers
- * unknown email, wrong password, missing hash, and a non-permitted/disabled persona (no
- * enumeration, no persona leak) — and every path does equivalent scrypt work (see
- * `DUMMY_PASSWORD_HASH`). The issued session's persona is whatever the user record says, so a
- * finance user gets a finance token (finance capabilities) and an HR user an HR token. Writes an
- * audit row on success and failure.
+ * Hiring-portal email + password sign-in.
+ *   1. The ARTPARK identity password (Supabase). Success → the linked staff row (403
+ *      `NO_PORTAL_ACCESS` when the identity isn't hiring staff); the HR hash, if any, is dropped since
+ *      the identity password is now the one in use.
+ *   2. Else the HR-issued password (scrypt hash on the staff row) — existing staff keep signing in
+ *      exactly as before. Their identity is issued with that password copied in (best effort: an
+ *      identity-API outage still lets them in), and once it holds the password the HR hash is dropped.
+ *   3. Else a single generic 401 (audited with the reason).
+ * If Supabase is unreachable, step 1 is skipped so HR-password staff are not locked out by an outage.
  */
-export function staffLogin(db: Db, rawEmail: string, password: string): AuthSession {
-  const email = normalizeEmail(rawEmail);
+export async function staffPasswordSignIn(
+  db: Db,
+  rawEmail: string,
+  password: string,
+): Promise<AuthSession> {
+  const email = rawEmail.trim().toLowerCase();
+
+  let identity: IdentityUser | null = null;
+  try {
+    identity = await signInWithIdentityPassword(email, password);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 503) throw err;
+    logError('Identity password check unavailable; trying the HR password', err);
+  }
+  if (identity) {
+    const [persona, userId] = resolveStaff(db, identity.id, identity.email.trim().toLowerCase());
+    clearUserPasswordHash(db, userId);
+    return buildAuthSession(persona, userId);
+  }
+
   const user = findUserByEmail(db, email);
-
-  // A single generic 401 for every failure (no enumeration); the reason is audited, not returned.
-  function fail(reason: string, actorId: string | null, persona: Persona | null): never {
+  const hash = user && isHiringStaff(user) ? user.password_hash : null;
+  if (!verifyPassword(password, hash ?? DUMMY_PASSWORD_HASH) || !hash || !user) {
     writeAudit(db, {
-      actorId,
-      persona,
+      actorId: user?.id ?? null,
+      persona: user?.persona ?? null,
       action: 'staff.login_failed',
       entityType: 'email',
       entityId: email,
-      payload: { reason },
+      payload: { reason: !user ? 'unknown_email' : !hash ? 'no_hr_password' : 'bad_password' },
     });
-    throw ApiError.unauthorized('Invalid email or password');
+    throw ApiError.unauthorized(BAD_CREDENTIALS);
   }
 
-  // Only a password-login staff persona that is CAN-map-enabled may sign in. Run a dummy verify on
-  // the non-existent-user path so its timing matches the wrong-password path.
-  if (!user) {
-    verifyPassword(password, DUMMY_PASSWORD_HASH);
-    fail('unknown_email', null, null);
+  const issued = await provisionIdentity(email, password);
+  if (issued) {
+    if (user.auth_user_id !== issued.id) {
+      setUserAuthUserId(db, user.id, issued.id);
+      auditLink(db, user.id, user.persona, user.auth_user_id, issued.id);
+    }
+    if (issued.passwordCopied) clearUserPasswordHash(db, user.id);
   }
-  if (!PASSWORD_LOGIN_PERSONAS.includes(user.persona) || !isPersonaEnabled(user.persona)) {
-    verifyPassword(password, DUMMY_PASSWORD_HASH);
-    fail('persona_not_permitted', user.id, user.persona);
-  }
-  // Verify against the dummy hash when the account has no password_hash, so a credential-less staff
-  // row costs the same scrypt work as a wrong password (still fails — dummy never matches).
-  const storedHash = user.password_hash ?? DUMMY_PASSWORD_HASH;
-  if (!verifyPassword(password, storedHash)) fail('bad_password', user.id, user.persona);
-
   writeAudit(db, {
     actorId: user.id,
     persona: user.persona,
     action: 'staff.login',
     entityType: 'user',
     entityId: user.id,
+    payload: { via: 'hr_password', identityIssued: issued?.created ?? false },
   });
   return buildAuthSession(user.persona, user.id);
 }
 
 /**
- * Back-compat alias — the staff-login endpoint is still mounted at `POST /auth/hr/login` (contract
- * compatibility), and finance signs in through it too. New code should call `staffLogin`.
+ * Email a hiring-staff member a 6-digit sign-in code (first sign-in without a password, or a forgotten
+ * one). Only backend-issued staff get one: their identity is issued first if it doesn't exist yet,
+ * then the code is sent. Always "sent" for a well-formed email — no account enumeration.
  */
-export const hrLogin = staffLogin;
+export async function requestStaffOtp(db: Db, rawEmail: string): Promise<{ sent: true }> {
+  const email = rawEmail.trim().toLowerCase();
+  const user = findUserByEmail(db, email);
+  const staff = user !== undefined && isHiringStaff(user);
+  if (user && staff) {
+    const issued = await provisionIdentity(email);
+    if (issued && user.auth_user_id !== issued.id) {
+      setUserAuthUserId(db, user.id, issued.id);
+      auditLink(db, user.id, user.persona, user.auth_user_id, issued.id);
+    }
+    await sendIdentityOtp(email);
+  }
+  writeAudit(db, {
+    actorId: user?.id ?? null,
+    persona: user?.persona ?? null,
+    action: 'otp.requested',
+    entityType: 'email',
+    entityId: email,
+    payload: { portal: 'hiring', staff },
+  });
+  return { sent: true };
+}
+
+/**
+ * Audit a row matched by email getting linked to the signing-in identity: `identity.linked` on first
+ * link, `identity.relinked` when it was linked to a DIFFERENT identity (e.g. the account was deleted
+ * and re-created at the provider). The provider verified this email, so its owner wins.
+ */
+function auditLink(
+  db: Db,
+  subjectId: string,
+  persona: Persona,
+  previousAuthUserId: string | null,
+  authUserId: string,
+): void {
+  writeAudit(db, {
+    actorId: subjectId,
+    persona,
+    action: previousAuthUserId ? 'identity.relinked' : 'identity.linked',
+    entityType: persona === 'candidate' ? 'candidate' : 'user',
+    entityId: subjectId,
+    payload: previousAuthUserId ? { authUserId, previousAuthUserId } : { authUserId },
+  });
+}
+
+function auditLogin(db: Db, subjectId: string, persona: Persona): void {
+  writeAudit(db, {
+    actorId: subjectId,
+    persona,
+    action: 'identity.login',
+    entityType: persona === 'candidate' ? 'candidate' : 'user',
+    entityId: subjectId,
+  });
+}
 
 // ─────────────────────────── refresh ───────────────────────────
 

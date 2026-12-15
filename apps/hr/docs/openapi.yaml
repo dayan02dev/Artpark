@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ARTPARK Talent & Hiring Engine API
-  version: 1.26.0
+  version: 1.27.0
   license:
     name: UNLICENSED
     url: https://artpark.in
@@ -21,6 +21,14 @@ info:
       is enforced **server-side** — the UI mirrors permissions, it never replaces them.
     - **Audit:** every state-changing operation writes an `audit_log` row
       (actor, persona, action, entity, payload). Noted per-operation as `x-audit: true`.
+
+    ## Changelog (recent)
+    - **1.27.0** — Single login. Sign-in moves to the shared ARTPARK identity (Supabase Auth, the same
+      accounts as the AP_os apply portal). **Breaking:** removed `POST /auth/candidate/otp/request`,
+      `POST /auth/candidate/otp/verify`, `POST /auth/google`, the dev-only `GET /ops/dev/latest-otp`
+      and the `OtpVerify` / `GoogleSignIn` schemas. Added `POST /auth/session` (`SessionExchange` →
+      `AuthSession`) and `POST /auth/hr/otp/request`. `POST /auth/hr/login` keeps its shape and now
+      accepts the identity password or the HR-issued one.
 
     ## v1 invariants reflected in this contract
     - One application per candidate per role → `409 CONFLICT` (`ALREADY_APPLIED`).
@@ -198,15 +206,55 @@ security:
 
 paths:
   # ───────────────────────────── auth ─────────────────────────────
-  /auth/candidate/otp/request:
+  /auth/session:
     post:
       tags: [auth]
-      operationId: requestCandidateOtp
-      summary: Request a login OTP for a candidate email
+      operationId: exchangeSession
+      summary: Exchange an ARTPARK identity (Supabase) access token for a portal session
       description: |
-        Sends a one-time code to the email via the mock mailer, which writes it to the dev
-        outbox (`GET /ops/outbox`). Always returns 200 for a well-formed email to avoid
-        account enumeration. Rate-limited server-side.
+        Single login (contract 1.27.0). Every ARTPARK portal shares ONE identity: the Supabase Auth
+        project behind the ARTPARK identity API (`/auth/request-otp`, `/auth/verify-otp`,
+        `/auth/sign-in-password`, `/auth/set-password` on the AP_os API). The browser signs in there,
+        then posts the Supabase access token here. The server verifies the token with Supabase and
+        resolves the portal principal:
+          • `portal: careers` → the candidate linked to this identity (by `auth_user_id`, else by the
+            verified email, which links it). A first sign-in creates the candidate shell.
+          • `portal: hiring` → the staff `users` row linked the same way. No staff row (or a disabled
+            persona) → 403 `NO_PORTAL_ACCESS`; a hiring sign-in never creates staff.
+        503 when the identity provider is not configured or unreachable.
+      security: []
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionExchange'
+      responses:
+        '200':
+          description: Portal session issued for the resolved principal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/hr/otp/request:
+    post:
+      tags: [auth]
+      operationId: requestStaffOtp
+      summary: Email a hiring-staff member a 6-digit sign-in code
+      description: |
+        For backend-issued staff (HR, TIR hiring managers) signing in for the first time without a
+        password, or after forgetting it. The staff member's ARTPARK identity is issued first if it
+        doesn't exist yet, then the identity provider emails the code; the browser verifies it at the
+        identity API and finishes at `POST /auth/session` (or sets a password, then `POST
+        /auth/hr/login`). Always 200 for a well-formed email — no account enumeration; nothing is sent
+        to an email with no staff row. Rate-limited per IP + email.
       security: []
       x-audit: true
       requestBody:
@@ -217,45 +265,27 @@ paths:
               $ref: '#/components/schemas/OtpRequest'
       responses:
         '200':
-          description: OTP dispatched (code is in the dev outbox).
+          description: Handled (a code was sent if the email belongs to hiring staff).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OtpRequestResult'
         '400': { $ref: '#/components/responses/BadRequest' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
-
-  /auth/candidate/otp/verify:
-    post:
-      tags: [auth]
-      operationId: verifyCandidateOtp
-      summary: Verify a candidate OTP and issue a token
-      description: Exchanges a valid email + OTP code for a candidate JWT. Rate-limited server-side.
-      security: []
-      x-audit: true
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OtpVerify'
-      responses:
-        '200':
-          description: Token issued for the candidate principal.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AuthSession'
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /auth/hr/login:
     post:
       tags: [auth]
       operationId: hrLogin
-      summary: HR staff login (email + password)
-      description: Authenticates an HR staff member and issues an `hr` JWT. Rate-limited server-side.
+      summary: Hiring-portal staff login (email + password)
+      description: |
+        Signs in hiring-portal staff (HR, TIR hiring managers). The password is checked against the
+        member's ARTPARK identity first, then against the HR-issued password on the staff row, so
+        existing staff keep their password. An HR-password sign-in issues the member's identity with
+        that password copied in; once the identity password is the one in use, the HR-issued one is
+        dropped. The persona comes from the staff row. 403 `NO_PORTAL_ACCESS` when the identity
+        password is right but the account is not hiring staff. Rate-limited server-side.
       security: []
       x-audit: true
       requestBody:
@@ -273,38 +303,8 @@ paths:
                 $ref: '#/components/schemas/AuthSession'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
-
-  /auth/google:
-    post:
-      tags: [auth]
-      operationId: googleSignIn
-      summary: Sign in with Google (ID token)
-      description: >
-        Verifies a Google ID token server-side and issues a JWT session. The verified email is mapped
-        to a persona: a configured staff allowlist (or staff domain) yields an `hr` session bound to
-        the existing staff `users` row; everyone else becomes a `candidate` (the shell is created on
-        first sign-in, like OTP verify). Rate-limited. Returns 503 when Google sign-in is not
-        configured on the server, 401 for an invalid/unverified token or a staff email with no user row.
-      security: []
-      x-audit: true
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GoogleSignIn'
-      responses:
-        '200':
-          description: Token issued for the resolved principal (candidate or staff).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AuthSession'
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /auth/refresh:
     post:
@@ -1907,14 +1907,14 @@ paths:
       operationId: getOutbox
       summary: Dev-only mock email outbox
       description: |
-        Returns the mock mailer's outbox (automated status emails + OTP metadata). Dev/demo only
+        Returns the mock mailer's outbox (automated status emails). Dev/demo only
         — backs the FounderInbox viewer. Returns `404` when `NODE_ENV=production` (the route is
         not mounted in production).
 
         SECURITY: `kind: 'otp'` messages are returned WITHOUT their `body` — the OTP plaintext is
-        never exposed here, even in dev, since this route is unauthenticated. To read the actual
-        code for the SignIn dev hint, use `GET /ops/dev/latest-otp` (also dev-only). Status emails
-        keep their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
+        never exposed here, even in dev, since this route is unauthenticated. `otp` rows are
+        historic: sign-in codes now come from the ARTPARK identity provider. Status emails keep
+        their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
         contract-legal.
       x-env: dev-only
       responses:
@@ -1929,42 +1929,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           description: Not available in production (route disabled when NODE_ENV=production).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-
-  /ops/dev/latest-otp:
-    get:
-      tags: [ops]
-      operationId: getLatestOtp
-      summary: Dev-only latest OTP code for an email
-      description: |
-        Returns the most recent OTP plaintext code sent to `email`, so the candidate SignIn screen
-        can surface it without a real inbox. DEV-ONLY: returns `404` when `NODE_ENV=production`
-        (the route is not reachable in production). This is the single seam through which the OTP
-        plaintext leaves the server; `/ops/outbox` redacts it. `404` when no OTP exists for `email`.
-      x-env: dev-only
-      parameters:
-        - name: email
-          in: query
-          required: true
-          schema: { type: string, format: email }
-      responses:
-        '200':
-          description: The latest OTP code for the email.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [code]
-                additionalProperties: false
-                properties:
-                  code:
-                    type: string
-                    description: The plaintext one-time code (4–8 digits).
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404':
-          description: No OTP for that email, or not available in production.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -2093,7 +2057,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     ServiceUnavailable:
-      description: A configured-optional feature is not available (e.g. Google sign-in not configured).
+      description: A configured-optional feature is not available (e.g. the identity provider is not configured).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -2180,16 +2144,19 @@ components:
       required: [sent]
       properties:
         sent: { type: boolean }
-        devHint:
-          type: string
-          description: Present only in dev — how to find the code (the outbox), never the code.
-    OtpVerify:
+    SessionExchange:
       type: object
-      required: [email, code]
+      required: [accessToken, portal]
       additionalProperties: false
       properties:
-        email: { type: string, format: email }
-        code: { type: string, minLength: 4, maxLength: 8 }
+        accessToken:
+          type: string
+          minLength: 1
+          description: The Supabase access token from the ARTPARK identity API sign-in.
+        portal:
+          type: string
+          enum: [careers, hiring]
+          description: Which portal the session is for (decides candidate vs staff resolution).
     HrLogin:
       type: object
       required: [email, password]
@@ -2197,13 +2164,6 @@ components:
       properties:
         email: { type: string, format: email }
         password: { type: string, minLength: 1 }
-    GoogleSignIn:
-      type: object
-      description: The Google ID token (JWT) obtained by the browser from Google Identity Services.
-      required: [idToken]
-      additionalProperties: false
-      properties:
-        idToken: { type: string, minLength: 1 }
 
     # ── taxonomy & role enums (canonical code values) ──
     JobFamily:

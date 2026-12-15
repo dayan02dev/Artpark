@@ -1,7 +1,7 @@
 /**
  * Mailer. Every outbound email is ALWAYS recorded in the `outbox` table (the dev/demo inbox, surfaced
- * at GET /ops/outbox) — the durable, transactional source of truth that keeps OTP codes and status
- * emails inspectable and every existing test green. When real SMTP is configured (config.SMTP.enabled),
+ * at GET /ops/outbox) — the durable, transactional source of truth that keeps status emails
+ * inspectable and every existing test green. When real SMTP is configured (config.SMTP.enabled),
  * the message is ADDITIONALLY delivered for real, fire-and-forget, via the `smtp` adapter — the seam
  * this doc-comment always anticipated. Callers are unchanged; delivery is best-effort and never blocks
  * or throws (a failed send is logged, the outbox row still stands).
