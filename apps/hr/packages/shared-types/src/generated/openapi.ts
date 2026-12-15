@@ -83,6 +83,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One-time code handing a signed-in hiring-staff identity to the hiring portal
+         * @description Called by the central ARTPARK sign-in page (apply.artpark.in) after it signs someone in at the
+         *     identity API. If the identity is hiring staff (resolved exactly like `POST /auth/session` with
+         *     `portal: hiring`), their hiring session is parked under a random, single-use code valid for 60
+         *     seconds, and the page sends the browser to `hiring.artpark.in/#handoff=<code>`. 403
+         *     `NO_PORTAL_ACCESS` (not audited) when the identity is not hiring staff.
+         */
+        post: operations["createHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/handoff/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One-time hand-off code for an email + password the identity API refused
+         * @description The central sign-in page's fallback when the identity API refuses a password: it may be an
+         *     HR-issued staff password. Checked exactly like `POST /auth/hr/login` (which issues the member's
+         *     identity on the way); on success the hiring session is parked under a one-time code.
+         */
+        post: operations["createHandoffWithPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/handoff/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trade a one-time hand-off code for the hiring session
+         * @description Single use. 401 when the code is unknown, already used, or older than 60 seconds.
+         */
+        post: operations["redeemHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/refresh": {
         parameters: {
             query?: never;
@@ -1497,6 +1563,23 @@ export interface components {
             /** Format: email */
             email: string;
             password: string;
+        };
+        HandoffRequest: {
+            /** @description The Supabase access token from the identity API sign-in. */
+            accessToken: string;
+        };
+        HandoffCode: {
+            /** @description Single-use; valid for 60 seconds. */
+            code: string;
+            expiresAt: components["schemas"]["Timestamp"];
+        };
+        HandoffRedeem: {
+            code: string;
+        };
+        HandoffSession: {
+            session: components["schemas"]["AuthSession"];
+            /** Format: email */
+            email: string;
         };
         /**
          * @description WTW job family — the exact set from the v8 hiring file (`JOB_FAMILIES`). These are frozen
@@ -2988,6 +3071,90 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    createHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Hand-off code issued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createHandoffWithPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HrLogin"];
+            };
+        };
+        responses: {
+            /** @description Hand-off code issued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    redeemHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRedeem"];
+            };
+        };
+        responses: {
+            /** @description The parked hiring session and the email it was signed in with. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
         };
     };

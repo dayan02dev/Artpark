@@ -6,8 +6,8 @@
  * In TESTS there is no server, so a contract-faithful set (incl. `/dashboard/*`) backs the components.
  *
  *   - `testStatsHandlers` → `/dashboard/stats` + `/dashboard/funnel`. TEST-ONLY (dev uses the real server).
- *   - `testHandlers`      → sign-in (`/auth/hr/*` + `/auth/session` + the shared identity API) +
- *                           roles + public roles. TEST-ONLY.
+ *   - `testHandlers`      → sign-in (`/auth/hr/*` + `/auth/session` + `/auth/handoff/redeem` + the
+ *                           shared identity API) + roles + public roles. TEST-ONLY.
  *   - `handlers`          → testStatsHandlers + testHandlers (the node server for Vitest).
  *
  * The dev browser worker was removed in 3.A.2 (the real server owns every endpoint; dev hits :4000).
@@ -21,6 +21,7 @@ import type {
   RoleTransition,
   PublishRequest,
   AuthSession,
+  HandoffRedeem,
   SessionExchange,
   HrLogin,
   OtpRequest,
@@ -116,6 +117,14 @@ let tokenSeq = 0;
 /** Every `POST /auth/hr/login` body, in order (tests assert which password signed in). */
 let hrLogins: HrLogin[] = [];
 
+/**
+ * The one-time code the central sign-in page parks HR's hiring session under (`/#handoff=<code>`).
+ * Single use, like the server's: a second `POST /auth/handoff/redeem` gets the expired-link 401.
+ */
+export const HR_HANDOFF_CODE = 'mock-handoff-hr';
+const initialHandoffs = (): Map<string, string> => new Map([[HR_HANDOFF_CODE, HR_EMAIL]]);
+let pendingHandoffs = initialHandoffs(); // code → staff email
+
 /** A verify-otp response for `email`, registering its access token as live. */
 function issueTokens(email: string) {
   tokenSeq += 1;
@@ -150,6 +159,7 @@ export function resetMockDb(): void {
   identityPasswords = initialIdentities();
   liveAccessTokens = new Map();
   hrLogins = [];
+  pendingHandoffs = initialHandoffs();
   roles = initialRoles();
   applications = initialApplications();
   approvals = [];
@@ -319,6 +329,21 @@ export const testHandlers = [
     return session
       ? HttpResponse.json(session)
       : envelope('NO_PORTAL_ACCESS', NO_HIRING_ACCESS, 403);
+  }),
+
+  // ── POST /auth/handoff/redeem — a one-time code from the central sign-in page → its session ──
+  http.post(`${BASE}/auth/handoff/redeem`, async ({ request }) => {
+    const { code } = (await request.json()) as Partial<HandoffRedeem>;
+    if (typeof code !== 'string' || code === '') {
+      return envelope('VALIDATION_ERROR', 'A code is required.', 400);
+    }
+    const email = pendingHandoffs.get(code);
+    pendingHandoffs.delete(code);
+    const session = email ? STAFF_SESSIONS[email] : undefined;
+    if (!email || !session) {
+      return envelope('UNAUTHORIZED', 'This sign-in link has expired. Please sign in again.', 401);
+    }
+    return HttpResponse.json({ session, email });
   }),
 
   // ── GET /roles (HR list, optional ?status=) ──

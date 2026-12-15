@@ -82,11 +82,12 @@ export function exchangeIdentitySession(
   db: Db,
   identity: IdentityUser,
   portal: SessionExchange['portal'],
+  options: { auditDenial?: boolean } = {},
 ): AuthSession {
   const email = identity.email.trim().toLowerCase();
   return portal === 'careers'
     ? candidateSession(db, identity.id, email)
-    : buildAuthSession(...resolveStaff(db, identity.id, email));
+    : buildAuthSession(...resolveStaff(db, identity.id, email, options.auditDenial ?? true));
 }
 
 function candidateSession(db: Db, authUserId: string, email: string): AuthSession {
@@ -116,20 +117,30 @@ function isHiringStaff(user: UserRow): boolean {
   return HIRING_PORTAL_PERSONAS.includes(user.persona) && isPersonaEnabled(user.persona);
 }
 
-/** The hiring-portal staff row for a verified identity (linking it by email); 403 when none. */
-function resolveStaff(db: Db, authUserId: string, email: string): [Persona, string] {
+/**
+ * The hiring-portal staff row for a verified identity (linking it by email); 403 when none. The
+ * central sign-in page probes every sign-in for hiring access, so it skips the denial audit
+ * (`auditDenial: false`) — those refusals are routine, not failed hiring sign-ins.
+ */
+function resolveStaff(
+  db: Db,
+  authUserId: string,
+  email: string,
+  auditDenial = true,
+): [Persona, string] {
   const linked = findUserByAuthUserId(db, authUserId);
   const user = linked ?? findUserByEmail(db, email);
   // Denied BEFORE any link is written, so a refused sign-in changes nothing but the audit log.
   if (!user || !isHiringStaff(user)) {
-    writeAudit(db, {
-      actorId: user?.id ?? null,
-      persona: user?.persona ?? null,
-      action: 'identity.login_denied',
-      entityType: 'email',
-      entityId: email,
-      payload: { reason: user ? 'persona_not_permitted' : 'no_staff_user', authUserId },
-    });
+    if (auditDenial)
+      writeAudit(db, {
+        actorId: user?.id ?? null,
+        persona: user?.persona ?? null,
+        action: 'identity.login_denied',
+        entityType: 'email',
+        entityId: email,
+        payload: { reason: user ? 'persona_not_permitted' : 'no_staff_user', authUserId },
+      });
     throw ApiError.forbidden(NO_HIRING_ACCESS, 'NO_PORTAL_ACCESS');
   }
   if (!linked) {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ARTPARK Talent & Hiring Engine API
-  version: 1.27.0
+  version: 1.28.0
   license:
     name: UNLICENSED
     url: https://artpark.in
@@ -23,6 +23,10 @@ info:
       (actor, persona, action, entity, payload). Noted per-operation as `x-audit: true`.
 
     ## Changelog (recent)
+    - **1.28.0** — Hand-off from the central ARTPARK sign-in page (apply.artpark.in) to the hiring
+      portal: `POST /auth/handoff` (identity token) and `POST /auth/handoff/password` (HR-issued
+      password) park a hiring session under a one-time code; the portal redeems it at
+      `POST /auth/handoff/redeem`. Additive.
     - **1.27.0** — Single login. Sign-in moves to the shared ARTPARK identity (Supabase Auth, the same
       accounts as the AP_os apply portal). **Breaking:** removed `POST /auth/candidate/otp/request`,
       `POST /auth/candidate/otp/verify`, `POST /auth/google`, the dev-only `GET /ops/dev/latest-otp`
@@ -304,6 +308,90 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/handoff:
+    post:
+      tags: [auth]
+      operationId: createHandoff
+      summary: One-time code handing a signed-in hiring-staff identity to the hiring portal
+      description: |
+        Called by the central ARTPARK sign-in page (apply.artpark.in) after it signs someone in at the
+        identity API. If the identity is hiring staff (resolved exactly like `POST /auth/session` with
+        `portal: hiring`), their hiring session is parked under a random, single-use code valid for 60
+        seconds, and the page sends the browser to `hiring.artpark.in/#handoff=<code>`. 403
+        `NO_PORTAL_ACCESS` (not audited) when the identity is not hiring staff.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HandoffRequest'
+      responses:
+        '200':
+          description: Hand-off code issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoffCode'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/handoff/password:
+    post:
+      tags: [auth]
+      operationId: createHandoffWithPassword
+      summary: One-time hand-off code for an email + password the identity API refused
+      description: |
+        The central sign-in page's fallback when the identity API refuses a password: it may be an
+        HR-issued staff password. Checked exactly like `POST /auth/hr/login` (which issues the member's
+        identity on the way); on success the hiring session is parked under a one-time code.
+      security: []
+      x-audit: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HrLogin'
+      responses:
+        '200':
+          description: Hand-off code issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoffCode'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/handoff/redeem:
+    post:
+      tags: [auth]
+      operationId: redeemHandoff
+      summary: Trade a one-time hand-off code for the hiring session
+      description: Single use. 401 when the code is unknown, already used, or older than 60 seconds.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HandoffRedeem'
+      responses:
+        '200':
+          description: The parked hiring session and the email it was signed in with.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoffSession'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /auth/refresh:
@@ -2164,6 +2252,33 @@ components:
       properties:
         email: { type: string, format: email }
         password: { type: string, minLength: 1 }
+    HandoffRequest:
+      type: object
+      required: [accessToken]
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          description: The Supabase access token from the identity API sign-in.
+    HandoffCode:
+      type: object
+      required: [code, expiresAt]
+      properties:
+        code: { type: string, description: 'Single-use; valid for 60 seconds.' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+    HandoffRedeem:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 1, maxLength: 200 }
+    HandoffSession:
+      type: object
+      required: [session, email]
+      properties:
+        session: { $ref: '#/components/schemas/AuthSession' }
+        email: { type: string, format: email }
 
     # ── taxonomy & role enums (canonical code values) ──
     JobFamily:

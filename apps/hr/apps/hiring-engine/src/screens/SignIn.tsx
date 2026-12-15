@@ -15,6 +15,9 @@
  *
  * An account without staff access is refused (403) and the server's message shown here.
  *
+ * Staff who sign in on the central ARTPARK sign-in page (apply.artpark.in) arrive here as
+ * `/#handoff=<one-time code>`; the code is traded at `POST /auth/handoff/redeem` for their session.
+ *
  * The Supabase tokens live only in this component's state — never persisted.
  */
 import {
@@ -85,11 +88,27 @@ export function SignIn() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resendIn, setResendIn] = useState(0);
-  const [pending, setPending] = useState<'signin' | 'send' | 'verify' | 'save' | null>(null);
+  const [pending, setPending] = useState<'handoff' | 'signin' | 'send' | 'verify' | 'save' | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const address = email.trim();
   const busy = pending !== null;
+
+  // Arrived from the central sign-in page: strip the one-time code from the URL first (so it never
+  // lingers in history), then trade it for the session.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get('handoff');
+    if (!code) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setPending('handoff');
+    void apiClient.POST('/auth/handoff/redeem', { body: { code } }).then((res) => {
+      setPending(null);
+      if (res.ok) signIn(res.data.session, res.data.email);
+      else setError(failureText(res));
+    });
+  }, [signIn]);
 
   // The resend cooldown ticks down once a second.
   useEffect(() => {
@@ -193,11 +212,13 @@ export function SignIn() {
           ? 'Set a new password.'
           : 'Create your password.';
   const lede =
-    step.name === 'signin'
-      ? "Sign in with your work account. First time here? We'll email you a 6-digit code."
-      : step.name === 'code'
-        ? `We sent a 6-digit code to ${address}. Enter it below to continue.`
-        : `${step.forgot ? 'Choose a new password' : 'One last step: create a password'} for ${address}. You'll use it to sign in from now on.`;
+    pending === 'handoff'
+      ? 'Signing you in…'
+      : step.name === 'signin'
+        ? "Sign in with your work account. First time here? We'll email you a 6-digit code."
+        : step.name === 'code'
+          ? `We sent a 6-digit code to ${address}. Enter it below to continue.`
+          : `${step.forgot ? 'Choose a new password' : 'One last step: create a password'} for ${address}. You'll use it to sign in from now on.`;
 
   return (
     <div

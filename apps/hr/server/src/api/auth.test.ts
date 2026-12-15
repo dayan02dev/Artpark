@@ -1,6 +1,7 @@
 /**
  * Auth routes over the real middleware stack: `POST /auth/session` (ARTPARK single login), the hiring
- * staff sign-in (`POST /auth/hr/login`, `POST /auth/hr/otp/request`), plus refresh/me. Supabase and
+ * staff sign-in (`POST /auth/hr/login`, `POST /auth/hr/otp/request`), the central sign-in page's
+ * hand-off to the hiring portal (`POST /auth/handoff*`), plus refresh/me. Supabase and
  * the identity API are never contacted — global `fetch` is stubbed per suite — and the config is
  * mocked so single login (and, where a test turns it on, identity provisioning) is configured. The
  * principal-resolution rules (link / relink / denial) are covered at the service level in
@@ -21,6 +22,7 @@ import {
 import type { Db } from '../db/index.js';
 import type { Config } from '../config.js';
 import type { Persona } from '../auth/principal.js';
+import { __resetHandoffs } from '../auth/handoff.js';
 
 // The mocked config's single-login + provisioning settings: set before each test; a test may change them.
 const idp = vi.hoisted(
@@ -571,6 +573,247 @@ describe('hiring staff sign-in (POST /auth/hr/login, POST /auth/hr/otp/request)'
       expect((await requestCode('someone@artpark.in')).status).toBe(200);
     });
   });
+});
+
+// ─────────────── hand-off: central ARTPARK sign-in page → hiring portal ───────────────
+
+interface HandoffCode {
+  code: string;
+  expiresAt: string;
+}
+
+describe('hand-off to the hiring portal (POST /auth/handoff, /auth/handoff/password, /auth/handoff/redeem)', () => {
+  let ctx: TestContext;
+  /** What the stubbed Supabase answers for `GET /auth/v1/user`, keyed by access token. */
+  let users: Record<string, IdpUser>;
+  /** The identities the stubbed Supabase password grant knows: email → id + password. */
+  let identities: Record<string, { id: string; password: string }>;
+  let handoffFetch: Mock<typeof fetch>;
+
+  beforeEach(() => {
+    ctx = makeTestContext();
+    __resetHandoffs();
+    idp.supabase = { enabled: true, url: SUPABASE_URL, anonKey: 'anon-key' };
+    idp.provision = { enabled: true, url: IDENTITY_API_URL, key: PROVISION_KEY };
+    users = {};
+    identities = {};
+    handoffFetch = vi.fn<typeof fetch>((input, init) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url === `${SUPABASE_URL}/auth/v1/user`) {
+        const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+        const user = token ? users[token] : undefined;
+        return Promise.resolve(
+          user ? Response.json(user) : Response.json({ msg: 'invalid JWT' }, { status: 401 }),
+        );
+      }
+      if (url === TOKEN_URL) {
+        const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+          email?: string;
+          password?: string;
+        };
+        const identity = sent.email ? identities[sent.email] : undefined;
+        return Promise.resolve(
+          identity && identity.password === sent.password
+            ? Response.json({
+                access_token: 'sb-access',
+                user: { id: identity.id, email: sent.email, email_confirmed_at: CONFIRMED_AT },
+              })
+            : Response.json({ error: 'invalid_grant' }, { status: 400 }),
+        );
+      }
+      if (url === PROVISION_URL)
+        return Promise.resolve(
+          Response.json({ id: 'idp-hr', created: true, password_copied: true }),
+        );
+      return Promise.reject(new Error(`unexpected fetch to ${url}`));
+    });
+    vi.stubGlobal('fetch', handoffFetch);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    ctx.db.close();
+  });
+
+  function handoff(accessToken: string) {
+    return request(ctx.app).post(`${BASE}/auth/handoff`).send({ accessToken });
+  }
+
+  function handoffPassword(email: string, password: string) {
+    return request(ctx.app).post(`${BASE}/auth/handoff/password`).send({ email, password });
+  }
+
+  function redeem(code: string) {
+    return request(ctx.app).post(`${BASE}/auth/handoff/redeem`).send({ code });
+  }
+
+  function auditCount(action: string): number {
+    return (
+      ctx.db.prepare('SELECT COUNT(*) n FROM audit_log WHERE action = ?').get(action) as {
+        n: number;
+      }
+    ).n;
+  }
+
+  const EXPIRED = {
+    code: 'UNAUTHORIZED',
+    message: 'This sign-in link has expired. Please sign in again.',
+  };
+
+  it('a staff identity → a one-time code that redeems once for that hiring session + email', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    users['tok-hr'] = { id: 'idp-hr', email: 'HR@artpark.in', email_confirmed_at: CONFIRMED_AT };
+
+    const issued = await handoff('tok-hr');
+    expect(issued.status).toBe(200);
+    const { code, expiresAt } = body<HandoffCode>(issued);
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const ttl = Date.parse(expiresAt) - Date.now();
+    expect(ttl).toBeGreaterThan(50_000);
+    expect(ttl).toBeLessThanOrEqual(60_000);
+
+    const res = await redeem(code);
+    expect(res.status).toBe(200);
+    const redeemed = body<{ session: AuthSession; email: string }>(res);
+    expect(redeemed.email).toBe(HR_EMAIL);
+    expect(redeemed.session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+
+    // The parked session's token authenticates downstream as that staff member.
+    const me = await request(ctx.app)
+      .get(`${BASE}/auth/me`)
+      .set('Authorization', `Bearer ${redeemed.session.token}`);
+    expect(me.status).toBe(200);
+    expect(body<Principal>(me)).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+
+    // Single use.
+    const again = await redeem(code);
+    expect(again.status).toBe(401);
+    expect(body<ErrorBody>(again).error).toEqual(EXPIRED);
+  });
+
+  it('each hand-off gets its own code', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    users['tok-hr'] = { id: 'idp-hr', email: HR_EMAIL, email_confirmed_at: CONFIRMED_AT };
+
+    const first = body<HandoffCode>(await handoff('tok-hr')).code;
+    const second = body<HandoffCode>(await handoff('tok-hr')).code;
+    expect(first).not.toBe(second);
+    expect((await redeem(second)).status).toBe(200);
+    expect((await redeem(first)).status).toBe(200);
+  });
+
+  it('a code redeemed after its 60 seconds → 401', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    users['tok-hr'] = { id: 'idp-hr', email: HR_EMAIL, email_confirmed_at: CONFIRMED_AT };
+    const fresh = body<HandoffCode>(await handoff('tok-hr')).code;
+    const stale = body<HandoffCode>(await handoff('tok-hr')).code;
+
+    vi.advanceTimersByTime(59_000);
+    expect((await redeem(fresh)).status).toBe(200);
+
+    vi.advanceTimersByTime(1_000);
+    const res = await redeem(stale);
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual(EXPIRED);
+  });
+
+  it('an identity without hiring access → 403 NO_PORTAL_ACCESS, no code, and no denial audit', async () => {
+    seedUser(ctx.db, { id: 'u_fin', email: 'fin@artpark.in', persona: 'finance' });
+    users['tok-out'] = {
+      id: 'idp-out',
+      email: 'out@example.com',
+      email_confirmed_at: CONFIRMED_AT,
+    };
+    users['tok-fin'] = { id: 'idp-fin', email: 'fin@artpark.in', email_confirmed_at: CONFIRMED_AT };
+
+    for (const token of ['tok-out', 'tok-fin']) {
+      const res = await handoff(token);
+      expect(res.status).toBe(403);
+      expect(body<ErrorBody>(res).error).toEqual({
+        code: 'NO_PORTAL_ACCESS',
+        message: NO_HIRING_ACCESS,
+      });
+    }
+    expect(auditCount('identity.login_denied')).toBe(0);
+    expect(count(ctx.db, 'users')).toBe(1);
+    expect(count(ctx.db, 'candidates')).toBe(0);
+  });
+
+  it('a token Supabase rejects → 401', async () => {
+    const res = await handoff('tok-bad');
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid or expired sign-in',
+    });
+    expect(outbound(handoffFetch).map((call) => call.url)).toEqual([
+      `${SUPABASE_URL}/auth/v1/user`,
+    ]);
+  });
+
+  it('the HR-issued password (identity grant refused) → a code for that staff session', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+
+    const issued = await handoffPassword('HR@artpark.in', HR_PASSWORD);
+    expect(issued.status).toBe(200);
+    expect(outbound(handoffFetch).map((call) => call.url)).toEqual([TOKEN_URL, PROVISION_URL]);
+
+    const res = await redeem(body<HandoffCode>(issued).code);
+    expect(res.status).toBe(200);
+    const redeemed = body<{ session: AuthSession; email: string }>(res);
+    expect(redeemed.email).toBe(HR_EMAIL);
+    expect(redeemed.session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+  });
+
+  it('the identity password of a staff member → a code', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    identities[HR_EMAIL] = { id: 'idp-hr', password: IDENTITY_PASSWORD };
+
+    const issued = await handoffPassword(HR_EMAIL, IDENTITY_PASSWORD);
+    expect(issued.status).toBe(200);
+    const redeemed = body<{ session: AuthSession }>(await redeem(body<HandoffCode>(issued).code));
+    expect(redeemed.session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+  });
+
+  it('a wrong password → 401 and no code', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+
+    const res = await handoffPassword(HR_EMAIL, 'Wrong#Pass1');
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid email or password',
+    });
+    expect(body<Partial<HandoffCode>>(res).code).toBeUndefined();
+  });
+
+  it('an unknown code → 401', async () => {
+    const res = await redeem('not-a-real-code');
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual(EXPIRED);
+  });
+
+  it.each<[string, object]>([
+    ['/auth/handoff', {}],
+    ['/auth/handoff', { accessToken: '' }],
+    ['/auth/handoff', { accessToken: 'tok', portal: 'hiring' }],
+    ['/auth/handoff/password', {}],
+    ['/auth/handoff/password', { email: 'not-an-email', password: 'x' }],
+    ['/auth/handoff/password', { email: HR_EMAIL, password: '' }],
+    ['/auth/handoff/redeem', {}],
+    ['/auth/handoff/redeem', { code: '' }],
+    ['/auth/handoff/redeem', { code: 'x'.repeat(201) }],
+    ['/auth/handoff/redeem', { code: 'abc', email: HR_EMAIL }],
+  ])(
+    '%s rejects a malformed body %j with 400 before contacting Supabase',
+    async (path, payload) => {
+      const res = await request(ctx.app).post(`${BASE}${path}`).send(payload);
+      expect(res.status).toBe(400);
+      expect(body<ErrorBody>(res).error.code).toBe('VALIDATION_ERROR');
+      expect(handoffFetch).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('refresh + me', () => {

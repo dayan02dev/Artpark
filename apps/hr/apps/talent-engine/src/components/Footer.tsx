@@ -1,9 +1,8 @@
 import { Link } from 'react-router-dom';
-import { HIRING_URL } from '../lib/apiClient';
 
 /* Careers-site footer — canonical ARTPARK chrome: the ARTPARK·IISc lockup, grouped links to the
    live portals, and a muted copyright bar. Flat surfaces, 1px borders (per the design guidelines).
-   Every link points at a verified-live host (careers routes, artpark.in, apply.artpark.in, HR). */
+   Every link points at a verified-live host (careers routes, artpark.in, apply.artpark.in). */
 
 const WEBSITE_URL = 'https://artpark.in';
 const APPLY_URL = 'https://apply.artpark.in';
@@ -64,11 +63,6 @@ export function Footer(): JSX.Element {
               <li>
                 <a href={APPLY_URL} className="foot-link">
                   Apply to programs
-                </a>
-              </li>
-              <li>
-                <a href={HIRING_URL} className="foot-link">
-                  Hiring Login
                 </a>
               </li>
             </ul>

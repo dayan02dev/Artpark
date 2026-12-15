@@ -20,6 +20,7 @@ import { asyncHandler } from '../http/error-middleware.js';
 import { rateLimit } from '../http/rate-limit.js';
 import { authenticate } from '../auth/authenticate.js';
 import { fetchIdentityUser } from '../auth/identity.js';
+import { issueHandoff, redeemHandoff } from '../auth/handoff.js';
 import {
   exchangeIdentitySession,
   refreshSession,
@@ -37,6 +38,8 @@ const staffLoginSchema = z
   .object({ email: z.string().email(), password: z.string().min(1) })
   .strict();
 const staffOtpSchema = z.object({ email: z.string().email() }).strict();
+const handoffSchema = z.object({ accessToken: z.string().min(1) }).strict();
+const handoffRedeemSchema = z.object({ code: z.string().min(1).max(200) }).strict();
 
 // ── rate limiters (dev-grade, per IP; hardened in 4.A.1) ──
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
@@ -94,6 +97,54 @@ authRouter.post(
     const { email } = req.body as z.infer<typeof staffOtpSchema>;
     res.status(200).json(await requestStaffOtp(db(req), email));
   }),
+);
+
+// ── hand-off from the central ARTPARK sign-in page (apply.artpark.in) to the hiring portal ──
+
+// POST /auth/handoff → { code, expiresAt }
+// The central page signed someone in at the identity API; if that identity is hiring staff, park
+// their hiring session under a one-time code. 403 NO_PORTAL_ACCESS otherwise (not audited — the
+// central page asks on every sign-in).
+authRouter.post(
+  '/auth/handoff',
+  authLimiter,
+  validate({ body: handoffSchema }),
+  asyncHandler(async (req, res) => {
+    const { accessToken } = req.body as z.infer<typeof handoffSchema>;
+    const identity = await fetchIdentityUser(accessToken);
+    if (!identity) throw ApiError.unauthorized('Invalid or expired sign-in');
+    const session = exchangeIdentitySession(db(req), identity, 'hiring', { auditDenial: false });
+    res.status(200).json(issueHandoff(session, identity.email.trim().toLowerCase()));
+  }),
+);
+
+// POST /auth/handoff/password → { code, expiresAt }
+// The central page's password was refused by the identity API: it may be an HR-issued staff
+// password. Same check as POST /auth/hr/login (which issues the identity on the way).
+authRouter.post(
+  '/auth/handoff/password',
+  authLimiter,
+  validate({ body: staffLoginSchema }),
+  asyncHandler(async (req, res) => {
+    const { email, password } = req.body as z.infer<typeof staffLoginSchema>;
+    const session = await staffPasswordSignIn(db(req), email, password);
+    res.status(200).json(issueHandoff(session, email.trim().toLowerCase()));
+  }),
+);
+
+// POST /auth/handoff/redeem → { session, email }
+// The hiring portal trades a one-time code for the parked session. 401 for an unknown/used/expired code.
+authRouter.post(
+  '/auth/handoff/redeem',
+  authLimiter,
+  validate({ body: handoffRedeemSchema }),
+  (req, res) => {
+    const { code } = req.body as z.infer<typeof handoffRedeemSchema>;
+    const handoff = redeemHandoff(code);
+    if (!handoff)
+      throw ApiError.unauthorized('This sign-in link has expired. Please sign in again.');
+    res.status(200).json(handoff);
+  },
 );
 
 // POST /auth/refresh → AuthSession (requires a valid token)

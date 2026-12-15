@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -12,6 +12,7 @@ import {
   HM_EMAIL,
   HM_PASSWORD,
   HR_EMAIL,
+  HR_HANDOFF_CODE,
   HR_PASSWORD,
   NEW_TIR_EMAIL,
   mockHrLogins,
@@ -23,7 +24,8 @@ import {
  * `/auth/hr/login`, code requests to `/auth/hr/otp/request`; the MSW identity stub accepts code 123456
  * for any email. Like Supabase, setting a password revokes the account's earlier tokens, so the
  * `/auth/session` stub refuses a flow that exchanges the pre-set-password token — the portal opens only
- * through `/auth/hr/login` with the new password.
+ * through `/auth/hr/login` with the new password. Staff signed in on the central ARTPARK sign-in page
+ * arrive as `/#handoff=<code>`; the `/auth/handoff/redeem` stub honours HR_HANDOFF_CODE once.
  */
 
 const NEW_PASSWORD = 'Brand#New2026';
@@ -140,5 +142,33 @@ describe('SignIn (staff, ARTPARK single login)', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole('heading', { name: 'Create your password.' })).toBeInTheDocument();
+  });
+});
+
+describe('SignIn (hand-off from the central ARTPARK sign-in page)', () => {
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a #handoff code signs the staff member straight in, and the code leaves the URL', async () => {
+    window.location.hash = `#handoff=${HR_HANDOFF_CODE}`;
+    renderWithProviders(<App />, { user: null });
+
+    expect(window.location.hash).toBe('');
+    expect(await findDashboard()).toBeInTheDocument();
+    expect(screen.getByText(/Welcome back, Sumangal\./)).toBeInTheDocument();
+    expect(mockHrLogins()).toEqual([]);
+  });
+
+  it("an expired code shows the server's message on the sign-in form", async () => {
+    window.location.hash = '#handoff=stale-code';
+    renderWithProviders(<App />, { user: null });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This sign-in link has expired. Please sign in again.',
+    );
+    expect(window.location.hash).toBe('');
+    expect(screen.getByRole('heading', { name: 'Sign in.' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Work email')).toBeEnabled();
   });
 });

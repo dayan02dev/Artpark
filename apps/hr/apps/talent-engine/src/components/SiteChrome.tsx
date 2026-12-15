@@ -1,6 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { HIRING_URL } from '../lib/apiClient';
 import siteCss from './site/site.css?inline';
 import siteHeader from './site/site-header.html?raw';
 import siteFooter from './site/site-footer.html?raw';
@@ -26,7 +25,7 @@ export function SiteChrome({ children }: { children: ReactNode }): JSX.Element {
 }
 
 /* The design's Careers sub-navigation (.cr-sub) under the website header; `active` underlines its page.
-   "Hiring Login" at the end opens the hiring portal. */
+   No hiring link: staff sign in through the website's single "Sign in" like everyone else. */
 export function CareersNav({ active }: { active?: 'browse' | 'applications' }): JSX.Element {
   return (
     <nav className="cr-sub" aria-label="Careers">
@@ -41,10 +40,6 @@ export function CareersNav({ active }: { active?: 'browse' | 'applications' }): 
         <Link to="/applications" className={active === 'applications' ? 'on' : ''}>
           My applications
         </Link>
-        {/* Hiring managers (TIR founders, ARTPARK teams) post roles in the hiring portal. */}
-        <a href={HIRING_URL} style={{ marginLeft: 'auto' }}>
-          Hiring Login
-        </a>
       </div>
     </nav>
   );
@@ -74,7 +69,8 @@ function useSiteHeader(ref: React.RefObject<HTMLDivElement>): void {
       const marker = menu.querySelector('[data-marker]');
       if (marker) marker.textContent = open ? '−' : '+';
     };
-    const closeAll = (except?: HTMLElement) => menus.forEach((m) => m !== except && setMenu(m, false));
+    const closeAll = (except?: HTMLElement) =>
+      menus.forEach((m) => m !== except && setMenu(m, false));
     const closeMobile = () => {
       if (!toggle || !nav) return;
       toggle.setAttribute('aria-expanded', 'false');

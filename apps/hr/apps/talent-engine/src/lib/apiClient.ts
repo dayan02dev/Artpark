@@ -28,14 +28,6 @@ export const IDENTITY_API_URL: string =
 
 export const identity: IdentityClient = createIdentityClient({ baseUrl: IDENTITY_API_URL });
 
-/**
- * The TIR / HR hiring portal (a separate app). The careers pages link to it ("Hiring Login"). Defaults
- * to the hiring subdomain; override via VITE_HIRING_URL.
- */
-export const HIRING_URL: string = (
-  (import.meta.env['VITE_HIRING_URL'] as string | undefined) ?? 'https://hiring.artpark.in'
-).replace(/\/+$/, '');
-
 export const api: ApiClient = createClient({
   ...(baseUrl ? { baseUrl } : {}),
   getToken: () => loadSession()?.token,

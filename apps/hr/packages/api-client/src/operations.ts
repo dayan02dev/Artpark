@@ -38,6 +38,9 @@ export const OPERATIONS: Readonly<Record<ClientOperationId, OperationInfo>> = {
   exchangeSession: { method: 'post', path: '/auth/session' },
   requestStaffOtp: { method: 'post', path: '/auth/hr/otp/request' },
   hrLogin: { method: 'post', path: '/auth/hr/login' },
+  createHandoff: { method: 'post', path: '/auth/handoff' },
+  createHandoffWithPassword: { method: 'post', path: '/auth/handoff/password' },
+  redeemHandoff: { method: 'post', path: '/auth/handoff/redeem' },
   refreshToken: { method: 'post', path: '/auth/refresh' },
   getMe: { method: 'get', path: '/auth/me' },
   // roles (HR)

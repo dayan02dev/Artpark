@@ -36,6 +36,10 @@ export type OtpRequest = Schemas['OtpRequest'];
 export type OtpRequestResult = Schemas['OtpRequestResult'];
 export type SessionExchange = Schemas['SessionExchange'];
 export type HrLogin = Schemas['HrLogin'];
+export type HandoffRequest = Schemas['HandoffRequest'];
+export type HandoffCode = Schemas['HandoffCode'];
+export type HandoffRedeem = Schemas['HandoffRedeem'];
+export type HandoffSession = Schemas['HandoffSession'];
 
 // ── taxonomy & role enums ──
 export type JobFamily = Schemas['JobFamily'];
@@ -169,6 +173,10 @@ type AliasedSchemaNames =
   | 'OtpRequestResult'
   | 'SessionExchange'
   | 'HrLogin'
+  | 'HandoffRequest'
+  | 'HandoffCode'
+  | 'HandoffRedeem'
+  | 'HandoffSession'
   | 'JobFamily'
   | 'SubFamily'
   | 'WorkMode'
