@@ -13,7 +13,7 @@
  *   • existing NON-hiring_manager user (e.g. an `hr` admin) → REFUSES (would be a silent privilege
  *                                 CHANGE), unless TIR_FORCE_PERSONA=1 is set explicitly.
  *
- * Run:  DATABASE_PATH=... TIR_EMAIL=sohini.hazra@artpark.in TIR_NAME='Sohini Hazra' TIR_ENTITY='ARTPARK' \
+ * Run:  DATABASE_PATH=... TIR_EMAIL=jane.doe@artpark.in TIR_NAME='Jane Doe' TIR_ENTITY='ARTPARK' \
  *         [TIR_PASSWORD=...] npx tsx --env-file-if-exists=../.env src/db/import/create-tir-login.ts
  *       (omit TIR_PASSWORD to get a generated one, printed once. TIR_ENTITY is optional. Set
  *        TIR_FORCE_PERSONA=1 to convert an existing non-hiring_manager account.)
@@ -41,7 +41,7 @@ function initialsFrom(name: string): string {
   return letters.toUpperCase() || 'TR';
 }
 
-/** A stable, email-derived user id for a new TIR account (e.g. "u_tir_sohini_hazra"). */
+/** A stable, email-derived user id for a new TIR account (e.g. "u_tir_jane_doe"). */
 function tirIdFor(email: string): string {
   const local = email.split('@')[0] ?? email;
   const slug = local

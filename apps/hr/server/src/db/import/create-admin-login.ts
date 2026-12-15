@@ -13,7 +13,7 @@
  *   • existing NON-`hr` user  → REFUSES (would be a silent privilege escalation, e.g. promoting a TIR
  *                               to full admin), unless ADMIN_FORCE_PROMOTE=1 is set explicitly.
  *
- * Run:  DATABASE_PATH=... ADMIN_EMAIL=rohan.sakpal@artpark.in ADMIN_NAME='Rohan Sakpal' ADMIN_PASSWORD=... \
+ * Run:  DATABASE_PATH=... ADMIN_EMAIL=jane.doe@artpark.in ADMIN_NAME='Jane Doe' ADMIN_PASSWORD=... \
  *         npx tsx --env-file-if-exists=../.env src/db/import/create-admin-login.ts
  *       (omit ADMIN_PASSWORD to get a generated one, printed once. Set ADMIN_FORCE_PROMOTE=1 to
  *        promote an existing non-hr account to admin.)
@@ -41,7 +41,7 @@ function initialsFrom(name: string): string {
   return letters.toUpperCase() || 'AD';
 }
 
-/** A stable, email-derived user id for a new admin account (e.g. "u_admin_rohan_sakpal"). */
+/** A stable, email-derived user id for a new admin account (e.g. "u_admin_jane_doe"). */
 function adminIdFor(email: string): string {
   const local = email.split('@')[0] ?? email;
   const slug = local
