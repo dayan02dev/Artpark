@@ -14,13 +14,17 @@ a 6-digit code" → enter the code → create a password; after that, email + pa
 password?" emails a code, then asks for a new password. The emails come from that identity project,
 not this repo's dev outbox.
 
-The careers app (:5173) admits any verified email (a first sign-in creates the candidate). The hiring
-portal (:5174) admits only existing staff rows — seeded:
+The careers app (:5173/careers/) admits any verified email (a first sign-in creates the candidate).
+The hiring portal (:5174) admits only staff issued in the backend (`create-admin-login.ts`,
+`create-tir-login.ts`), and their HR-issued password keeps working: the server checks the identity
+password, then the HR one, and issues the member's identity on that sign-in (set `IDENTITY_API_URL`
+and `HR_PROVISION_KEY`, matching the AP_os API's `HR_PROVISION_KEY`). Staff codes go through
+`POST /auth/hr/otp/request`, which only emails issued staff. Seeded:
 
-| Persona | Email                 | Portal                                         |
-| ------- | --------------------- | ---------------------------------------------- |
-| HR      | `sumangal@artpark.in` | Publish roles, run the pool and pipeline       |
-| TIR     | `nirav@artpark.in`    | The TIR portal: post roles, own-role data only |
+| Persona | Email                 | Dev password  | Portal                                         |
+| ------- | --------------------- | ------------- | ---------------------------------------------- |
+| HR      | `sumangal@artpark.in` | `artpark-dev` | Publish roles, run the pool and pipeline       |
+| TIR     | `nirav@artpark.in`    | `artpark-hm`  | The TIR portal: post roles, own-role data only |
 
 **Finance approval flow:** HR authors a role (optionally AI-drafts the JD from a prompt) → submits it
 with a proposed band → Finance reviews in their portal, can edit the JD + band, then approves or
