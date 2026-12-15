@@ -1257,6 +1257,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dashboard/tir-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-TIR rollup for the admin dashboard (contract 1.24.0)
+         * @description For every TIR who owns at least one role: roles posted, live roles, total applicants, and
+         *     matched (≥ threshold) applicants. ADMIN view — unscoped across all TIRs. HR-only.
+         */
+        get: operations["getTirSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dashboard/pipeline-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate pipeline-stage counts across all roles (contract 1.25.0)
+         * @description The CURRENT pipeline-stage breakdown across every role: total applications in each v1 stage
+         *     (applied / shortlisted / interviewing / hired / rejected), plus the same breakdown per TIR /
+         *     company (one row each). Powers the admin Pipeline "All roles" overview. ADMIN view — unscoped
+         *     across all TIRs. HR-only. These are LIVE stage counts (the current `stage` of each
+         *     application), not the time-windowed reach-counts of `/dashboard/funnel`.
+         */
+        get: operations["getPipelineSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dashboard/applications-timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Applications received per week over a trailing window (contract 1.25.0)
+         * @description Applications CREATED per ISO week over the last `weeks` weeks (derived from `audit_log`
+         *     `application.created` events), for the admin "Applications over time" trend chart. ADMIN view
+         *     — unscoped across all TIRs. HR-only.
+         */
+        get: operations["getApplicationsTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/outbox": {
         parameters: {
             query?: never;
@@ -1524,6 +1591,60 @@ export interface components {
             /** @description Nice-to-have bullets (optional). */
             nice?: string[];
         };
+        /**
+         * @description The answer format of a TIR-authored custom application question (contract 1.26.0).
+         *     `short_text`/`long_text` are free text; `yes_no` is a boolean choice; `single_choice` picks one
+         *     of `options`; `multi_select` picks any number of `options`.
+         * @enum {string}
+         */
+        CustomQuestionType: "short_text" | "long_text" | "yes_no" | "single_choice" | "multi_select";
+        /**
+         * @description One custom application question a TIR attaches to a role (contract 1.26.0). Candidates answer
+         *     these when applying on the careers page; a `required` question blocks submission if left blank.
+         *     `id` is server-assigned and stable across edits. `options` is present only for the choice types.
+         */
+        CustomQuestion: {
+            /** @description Server-assigned stable id. */
+            id: string;
+            /** @description The question text shown to the candidate. */
+            label: string;
+            type: components["schemas"]["CustomQuestionType"];
+            /** @description When true */
+            required: boolean;
+            /** @description The selectable options — required for `single_choice`/`multi_select`, absent/ignored otherwise. */
+            options?: string[];
+        };
+        /**
+         * @description A custom question as authored by the TIR (contract 1.26.0). Like CustomQuestion but `id` is
+         *     OPTIONAL — the server assigns one to a new question and preserves an existing id when present,
+         *     so edits keep stable ids (and the candidate answers that reference them).
+         */
+        CustomQuestionInput: {
+            id?: string;
+            label: string;
+            type: components["schemas"]["CustomQuestionType"];
+            /** @default false */
+            required: boolean;
+            options?: string[];
+        };
+        /**
+         * @description A candidate's answer to one custom question, snapshotted at apply time (contract 1.26.0). The
+         *     question `label`/`type` are copied in so the TIR always sees the exact question that was asked,
+         *     even if the role's questions are later edited or removed. `answer` is a string for text/yes_no/
+         *     single_choice, or a string array for multi_select.
+         */
+        CustomAnswer: {
+            questionId: string;
+            label: string;
+            type: components["schemas"]["CustomQuestionType"];
+            /** @description A string (text/yes_no/single_choice) or an array of strings (multi_select). */
+            answer: string | string[];
+        };
+        /** @description A candidate's answer submitted at apply time (contract 1.26.0); the server snapshots the question. */
+        CustomAnswerInput: {
+            questionId: string;
+            answer: string | string[];
+        };
         /** @description Full role (HR view). */
         Role: {
             id: components["schemas"]["Id"];
@@ -1549,7 +1670,22 @@ export interface components {
              *     role so they know which company they're applying to. Absent for roles with no TIR owner.
              */
             tirOverview?: string;
+            /**
+             * @description The user id of the TIR who posted this role (contract 1.24.0), or null for an HR-admin-owned
+             *     role. Admin-facing: lets HR see which TIR a role belongs to. Derived from created_by.
+             */
+            ownerId?: string | null;
+            /**
+             * @description Display name of the TIR who posted this role (contract 1.24.0), joined from the owner's user
+             *     account; null for an HR-admin-owned role. Admin-facing ("Posted by").
+             */
+            ownerName?: string | null;
             jd?: components["schemas"]["RoleJD"];
+            /**
+             * @description TIR-authored custom application questions (contract 1.26.0). Candidates answer these when
+             *     applying; required ones block submission. Echoed on PublicRole so the careers page renders them.
+             */
+            customQuestions?: components["schemas"]["CustomQuestion"][];
             /**
              * @description Must-have skills for the role (FIT v3 skills dimension — required-weighted). HR may auto-draft
              *     these from the JD bullets (LLM) and edits/confirms before publish. Added in contract 1.5.0.
@@ -1598,6 +1734,8 @@ export interface components {
             jobFamily: components["schemas"]["JobFamily"];
             subFamily?: components["schemas"]["SubFamily"];
             jd?: components["schemas"]["RoleJD"];
+            /** @description TIR-authored custom application questions (contract 1.26.0). */
+            customQuestions?: components["schemas"]["CustomQuestionInput"][];
             requiredSkills?: string[];
             niceToHaveSkills?: string[];
             salaryBand?: components["schemas"]["SalaryBand"];
@@ -1613,6 +1751,8 @@ export interface components {
             jobFamily?: components["schemas"]["JobFamily"];
             subFamily?: components["schemas"]["SubFamily"];
             jd?: components["schemas"]["RoleJD"];
+            /** @description TIR-authored custom application questions (contract 1.26.0). */
+            customQuestions?: components["schemas"]["CustomQuestionInput"][];
             requiredSkills?: string[];
             niceToHaveSkills?: string[];
             salaryBand?: components["schemas"]["SalaryBand"];
@@ -1703,6 +1843,11 @@ export interface components {
             /** @description A demo/sample role (contract 1.23.0). Shown on the careers site for demonstration, but not applyable — the candidate UI disables Apply and shows a "Demo role" badge. Absent/false for a normal role. */
             isDemo?: boolean;
             jd?: components["schemas"]["RoleJD"];
+            /**
+             * @description TIR-authored custom application questions (contract 1.26.0) the candidate must answer when
+             *     applying on the careers page; required ones block submission.
+             */
+            customQuestions?: components["schemas"]["CustomQuestion"][];
             postedAt?: components["schemas"]["Timestamp"];
         };
         /**
@@ -2433,6 +2578,12 @@ export interface components {
             stage?: components["schemas"]["PipelineStage"];
             /** @description Optional candidate note ("why you applied"). */
             whyMessage?: string;
+            /**
+             * @description The candidate's answers to the role's custom questions, snapshotted at apply time (contract
+             *     1.26.0) — each carries the question label + type so HR/the TIR always sees the exact question.
+             *     Absent for a role with no custom questions (or an application made before the feature).
+             */
+            customAnswers?: components["schemas"]["CustomAnswer"][];
             fit: components["schemas"]["FitBreakdown"];
             /** @description FIT config version stamped at create time (matches `fit.version`). */
             scoringVersion: string;
@@ -2473,6 +2624,12 @@ export interface components {
         ApplicationCreate: {
             roleId: components["schemas"]["Id"];
             whyMessage?: string;
+            /**
+             * @description The candidate's answers to the role's custom questions (contract 1.26.0). The server
+             *     validates them against the role's questions — every required question must be answered
+             *     (else 422) — and snapshots the question label/type onto the stored answer.
+             */
+            customAnswers?: components["schemas"]["CustomAnswerInput"][];
         };
         ApplicationDecision: {
             /**
@@ -2618,6 +2775,59 @@ export interface components {
             stages: components["schemas"]["FunnelStageCount"][];
             /** @description Median create→hired days over the window; null before any hire. */
             medianTimeToHireDays: number | null;
+        };
+        /** @description One TIR's rollup for the admin dashboard "By TIR" table (contract 1.24.0). */
+        TirSummaryItem: {
+            ownerId: string;
+            ownerName: string;
+            /** @description The TIR's company label, or null. */
+            tirEntity?: string | null;
+            totalRoles: number;
+            liveRoles: number;
+            totalApplications: number;
+            matchedApplications: number;
+        };
+        /** @description Count of applications currently in each v1 pipeline stage. All fields present (0 when empty), so a consumer never has to guess a missing stage. */
+        StageCounts: {
+            applied: number;
+            shortlisted: number;
+            interviewing: number;
+            hired: number;
+            rejected: number;
+            /** @description Sum across all five stages. */
+            total: number;
+        };
+        /** @description One TIR / company's current pipeline-stage breakdown (admin Pipeline overview, 1.25.0). */
+        PipelineCompanyRow: {
+            ownerId: string;
+            ownerName: string;
+            /** @description The TIR's company label, or null. */
+            tirEntity?: string | null;
+            /** @description A role owned by this TIR to open when the admin clicks the row (the owner's most-recent role). Null only if the owner somehow has no role. */
+            roleId: string | null;
+            counts: components["schemas"]["StageCounts"];
+        };
+        /** @description Aggregate CURRENT pipeline-stage counts across all roles, plus a per-company breakdown. Backs the admin Pipeline "All roles" overview (contract 1.25.0). HR-only, unscoped. */
+        PipelineSummary: {
+            totals: components["schemas"]["StageCounts"];
+            /** @description One row per TIR who owns at least one role, busiest first. */
+            companies: components["schemas"]["PipelineCompanyRow"][];
+        };
+        /** @description Applications created in one ISO week (admin "Applications over time" chart, 1.25.0). */
+        TimelineBucket: {
+            /**
+             * Format: date
+             * @description The Monday (ISO week start) of the bucket, YYYY-MM-DD.
+             */
+            weekStart: string;
+            /** @description Applications created that week. */
+            count: number;
+        };
+        /** @description Applications received per week over a trailing window, oldest bucket first (contract 1.25.0). */
+        ApplicationsTimeline: {
+            /** @description Number of weekly buckets returned. */
+            weeks: number;
+            buckets: components["schemas"]["TimelineBucket"][];
         };
         /** @description A mock-mailer message (OTP or automated status email), for the dev outbox viewer. */
         OutboxMessage: {
@@ -4342,6 +4552,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FunnelAnalytics"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getTirSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per TIR. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TirSummaryItem"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getPipelineSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Totals + per-company stage breakdown. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getApplicationsTimeline: {
+        parameters: {
+            query?: {
+                /** @description How many trailing weeks to return (default 10, newest last). */
+                weeks?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One bucket per week, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationsTimeline"];
                 };
             };
             401: components["responses"]["Unauthorized"];

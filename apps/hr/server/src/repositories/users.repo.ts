@@ -30,6 +30,20 @@ export function findUserById(db: Db, id: string): UserRow | undefined {
   return db.prepare(`SELECT * FROM users WHERE id = ?`).get(id) as UserRow | undefined;
 }
 
+/**
+ * Batch-resolve display names for a set of user ids → Map<id, name> (no N+1 for the admin role list's
+ * "posted by" labels). Unknown ids are simply absent from the map.
+ */
+export function findUserNamesByIds(db: Db, ids: readonly string[]): Map<string, string> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return new Map();
+  const ph = unique.map(() => '?').join(',');
+  const rows = db
+    .prepare(`SELECT id, name FROM users WHERE id IN (${ph})`)
+    .all(...unique) as Array<{ id: string; name: string }>;
+  return new Map(rows.map((r) => [r.id, r.name]));
+}
+
 /** All staff users of a given persona (FIN.5: resolve finance recipients for approval notifications). */
 export function findUsersByPersona(db: Db, persona: Persona): UserRow[] {
   return db.prepare(`SELECT * FROM users WHERE persona = ? ORDER BY id`).all(persona) as UserRow[];

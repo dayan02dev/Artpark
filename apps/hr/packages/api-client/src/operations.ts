@@ -110,6 +110,9 @@ export const OPERATIONS: Readonly<Record<ClientOperationId, OperationInfo>> = {
   getHealth: { method: 'get', path: '/health' },
   getDashboardStats: { method: 'get', path: '/dashboard/stats' },
   getFunnelAnalytics: { method: 'get', path: '/dashboard/funnel' },
+  getTirSummary: { method: 'get', path: '/dashboard/tir-summary' },
+  getPipelineSummary: { method: 'get', path: '/dashboard/pipeline-summary' },
+  getApplicationsTimeline: { method: 'get', path: '/dashboard/applications-timeline' },
   getOutbox: { method: 'get', path: '/ops/outbox' },
   getLatestOtp: { method: 'get', path: '/ops/dev/latest-otp' },
 };

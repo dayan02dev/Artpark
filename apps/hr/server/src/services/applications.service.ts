@@ -20,6 +20,9 @@ import type {
   ApplicationWithCandidate,
   ApplicationStatus,
   CandidateProfile,
+  CustomQuestion,
+  CustomAnswer,
+  CustomAnswerInput,
 } from '@artpark/shared-types';
 import type { Db } from '../db/index.js';
 import { ApiError } from '../http/errors.js';
@@ -143,10 +146,78 @@ function scheduleAiFinalization(db: Db, applicationId: string, client: LlmClient
  * stores the deterministic v3 breakdown `provisional` and schedules the AI-evidence finalization in the
  * background. `client` is injectable for tests (defaults to the process LLM client).
  */
+/** True when an answer value (string or string[]) carries no meaningful content. */
+function isBlankAnswer(answer: string | string[] | undefined): boolean {
+  if (answer === undefined) return true;
+  if (Array.isArray(answer)) return answer.filter((a) => a.trim() !== '').length === 0;
+  return answer.trim() === '';
+}
+
+/**
+ * Validate the candidate's answers against the role's custom questions and return the snapshotted
+ * answers to store (each carries the question label/type as asked). Enforces, server-side:
+ *   • every REQUIRED question has a non-blank answer (else 422 REQUIRED_ANSWER_MISSING);
+ *   • each answer references a real question id (unknown ids are ignored, not an error);
+ *   • a choice answer is one of (single) / a subset of (multi) the question's options (else 422);
+ *   • `multi_select` answers are stored as arrays, all others as a single string.
+ * Returns undefined when the role has no questions (nothing to store).
+ */
+function buildCustomAnswers(
+  questionsJson: string | null,
+  submitted: CustomAnswerInput[] | undefined,
+): CustomAnswer[] | undefined {
+  const questions: CustomQuestion[] =
+    questionsJson && questionsJson !== '' ? (JSON.parse(questionsJson) as CustomQuestion[]) : [];
+  if (questions.length === 0) return undefined;
+
+  const answersById = new Map((submitted ?? []).map((a) => [a.questionId, a.answer]));
+
+  const snapshot: CustomAnswer[] = [];
+  for (const q of questions) {
+    const raw = answersById.get(q.id);
+    const blank = isBlankAnswer(raw);
+    if (q.required && blank) {
+      throw ApiError.unprocessable(`Please answer: "${q.label}"`, 'REQUIRED_ANSWER_MISSING');
+    }
+    if (blank) continue; // optional + unanswered → nothing to store for this question
+
+    let value: string | string[];
+    if (q.type === 'multi_select') {
+      const picks = (Array.isArray(raw) ? raw : [raw as string])
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const allowed = new Set(q.options ?? []);
+      for (const p of picks) {
+        if (!allowed.has(p)) {
+          throw ApiError.unprocessable(
+            `"${p}" is not an option for "${q.label}"`,
+            'INVALID_ANSWER',
+          );
+        }
+      }
+      value = picks;
+    } else if (q.type === 'single_choice') {
+      const pick = (Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')).trim();
+      if (!(q.options ?? []).includes(pick)) {
+        throw ApiError.unprocessable(
+          `"${pick}" is not an option for "${q.label}"`,
+          'INVALID_ANSWER',
+        );
+      }
+      value = pick;
+    } else {
+      // short_text / long_text / yes_no → a single trimmed string.
+      value = (Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')).trim();
+    }
+    snapshot.push({ questionId: q.id, label: q.label, type: q.type, answer: value });
+  }
+  return snapshot;
+}
+
 export function createApplication(
   db: Db,
   candidateId: string,
-  input: { roleId: string; whyMessage?: string },
+  input: { roleId: string; whyMessage?: string; customAnswers?: CustomAnswerInput[] },
   client: LlmClient = llmClient,
 ): Application {
   const candidateRow = findCandidateById(db, candidateId);
@@ -172,6 +243,10 @@ export function createApplication(
     throw ApiError.conflict('You have already applied to this role', 'ALREADY_APPLIED');
   }
 
+  // Validate the candidate's answers against the role's custom questions (required ones must be
+  // answered → 422) BEFORE any write, and snapshot the question label/type onto each stored answer.
+  const customAnswers = buildCustomAnswers(roleRow.custom_questions_json, input.customAnswers);
+
   const profileSnapshot = JSON.parse(candidateRow.profile_json) as CandidateProfile;
 
   // Score under the active mode. v1 → synchronous, stored `complete`. v3 → the deterministic layer now
@@ -192,6 +267,7 @@ export function createApplication(
       scoringVersion: fit.version,
       scoringStatus: useV3 ? 'provisional' : 'complete',
       ...(input.whyMessage ? { whyMessage: input.whyMessage } : {}),
+      ...(customAnswers !== undefined ? { customAnswersJson: JSON.stringify(customAnswers) } : {}),
     });
   } catch (e) {
     if (e instanceof Error && /UNIQUE constraint failed/.test(e.message)) {

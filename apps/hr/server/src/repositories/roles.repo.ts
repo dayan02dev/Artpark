@@ -25,6 +25,7 @@ export interface RoleRow {
   status: string;
   allocation: string | null;
   jd_json: string | null;
+  custom_questions_json: string | null;
   required_skills_json: string | null;
   nice_to_have_skills_json: string | null;
   salary_band_json: string | null;
@@ -55,6 +56,7 @@ export interface RoleWriteFields {
   job_family?: string;
   sub_family?: string | null;
   jd_json?: string | null;
+  custom_questions_json?: string | null;
   required_skills_json?: string | null;
   nice_to_have_skills_json?: string | null;
   salary_band_json?: string | null;
@@ -85,11 +87,11 @@ export function insertRole(
   db.prepare(
     `INSERT INTO roles
        (id, title, team, location, work_mode, job_type, experience, job_family, sub_family,
-        status, allocation, jd_json, required_skills_json, nice_to_have_skills_json,
+        status, allocation, jd_json, custom_questions_json, required_skills_json, nice_to_have_skills_json,
         salary_band_json, created_by, tir_entity, tir_overview, website, created_at, updated_at)
      VALUES
        (@id, @title, @team, @location, @work_mode, @job_type, @experience, @job_family, @sub_family,
-        'draft', NULL, @jd_json, @required_skills_json, @nice_to_have_skills_json,
+        'draft', NULL, @jd_json, @custom_questions_json, @required_skills_json, @nice_to_have_skills_json,
         @salary_band_json, @created_by, @tir_entity, @tir_overview, 0, @now, @now)`,
   ).run({
     id,
@@ -102,6 +104,7 @@ export function insertRole(
     job_family: fields.job_family,
     sub_family: fields.sub_family ?? null,
     jd_json: fields.jd_json ?? null,
+    custom_questions_json: fields.custom_questions_json ?? null,
     required_skills_json: fields.required_skills_json ?? null,
     nice_to_have_skills_json: fields.nice_to_have_skills_json ?? null,
     salary_band_json: fields.salary_band_json ?? null,
@@ -223,6 +226,7 @@ export function updateRole(
       'job_family',
       'sub_family',
       'jd_json',
+      'custom_questions_json',
       'required_skills_json',
       'nice_to_have_skills_json',
       'salary_band_json',
@@ -320,4 +324,94 @@ export function deleteRoleCascade(db: Db, id: string): boolean {
     return true;
   });
   return run();
+}
+
+/** One per-TIR rollup row for the admin dashboard "By TIR" table. */
+export interface TirSummaryRow {
+  ownerId: string;
+  ownerName: string;
+  tirEntity: string | null;
+  totalRoles: number;
+  liveRoles: number;
+  totalApplications: number;
+  matchedApplications: number;
+}
+
+/**
+ * Per-TIR summary for the ADMIN dashboard: for every TIR who owns at least one role (created_by not
+ * null), their role counts + applicant counts. One query, no N+1. `threshold` is the matched cutoff
+ * (fit_score >= threshold). HR-only — the service gates it; this is unscoped by design (admin view).
+ */
+export function tirSummary(db: Db, threshold: number): TirSummaryRow[] {
+  return db
+    .prepare(
+      `SELECT
+         u.id   AS ownerId,
+         u.name AS ownerName,
+         u.tir_entity AS tirEntity,
+         COUNT(DISTINCT r.id) AS totalRoles,
+         COUNT(DISTINCT CASE WHEN r.status = 'live' THEN r.id END) AS liveRoles,
+         COUNT(a.id) AS totalApplications,
+         COUNT(CASE WHEN a.fit_score >= @threshold THEN 1 END) AS matchedApplications
+       FROM users u
+       JOIN roles r ON r.created_by = u.id
+       LEFT JOIN applications a ON a.role_id = r.id
+       WHERE u.persona = 'hiring_manager'
+       GROUP BY u.id, u.name, u.tir_entity
+       ORDER BY totalApplications DESC, totalRoles DESC, u.name ASC`,
+    )
+    .all({ threshold }) as TirSummaryRow[];
+}
+
+/** One (owner, stage) cell of the aggregate pipeline summary. */
+export interface PipelineStageCountRow {
+  ownerId: string;
+  ownerName: string;
+  tirEntity: string | null;
+  stage: string;
+  n: number;
+}
+
+/**
+ * Current pipeline-stage counts per TIR + stage across all roles (admin Pipeline overview, 1.25.0).
+ * One row per (owner, stage) that has at least one application. The service pivots these into
+ * per-company StageCounts + global totals. Unscoped (admin) — the service gates it HR-only.
+ */
+export function pipelineStageCountsByOwner(db: Db): PipelineStageCountRow[] {
+  return db
+    .prepare(
+      `SELECT
+         u.id         AS ownerId,
+         u.name       AS ownerName,
+         u.tir_entity AS tirEntity,
+         a.stage      AS stage,
+         COUNT(a.id)  AS n
+       FROM users u
+       JOIN roles r ON r.created_by = u.id
+       JOIN applications a ON a.role_id = r.id
+       WHERE u.persona = 'hiring_manager'
+       GROUP BY u.id, u.name, u.tir_entity, a.stage`,
+    )
+    .all() as PipelineStageCountRow[];
+}
+
+/**
+ * The role to open when the admin clicks a company row: each owner's most-recently-created role.
+ * Returns a map ownerId → roleId. Only owners who have a role appear.
+ */
+export function latestRoleIdByOwner(db: Db): Map<string, string> {
+  const rows = db
+    .prepare(
+      `SELECT r.created_by AS ownerId, r.id AS roleId
+       FROM roles r
+       JOIN users u ON u.id = r.created_by AND u.persona = 'hiring_manager'
+       WHERE r.id = (
+         SELECT r2.id FROM roles r2
+         WHERE r2.created_by = r.created_by
+         ORDER BY r2.created_at DESC, r2.id DESC
+         LIMIT 1
+       )`,
+    )
+    .all() as Array<{ ownerId: string; roleId: string }>;
+  return new Map(rows.map((r) => [r.ownerId, r.roleId]));
 }

@@ -83,6 +83,26 @@ const salaryBand = z
   })
   .strict();
 
+// A TIR-authored custom question (contract CustomQuestionInput). `id` is optional — the service
+// assigns/preserves it. Deeper rules (options required for choice types) live in the service.
+const customQuestionType = z.enum([
+  'short_text',
+  'long_text',
+  'yes_no',
+  'single_choice',
+  'multi_select',
+]);
+const customQuestionInput = z
+  .object({
+    id: z.string().optional(),
+    label: z.string().min(1).max(300),
+    type: customQuestionType,
+    required: z.boolean().optional(),
+    options: z.array(z.string().min(1).max(150)).max(10).optional(),
+  })
+  .strict();
+const customQuestions = z.array(customQuestionInput).max(15);
+
 // ── request schemas (mirror the contract) ──
 const roleCreateSchema = z
   .object({
@@ -95,6 +115,7 @@ const roleCreateSchema = z
     jobFamily,
     subFamily: subFamily.optional(),
     jd: roleJd.optional(),
+    customQuestions: customQuestions.optional(),
     requiredSkills: z.array(z.string()).optional(),
     niceToHaveSkills: z.array(z.string()).optional(),
     salaryBand: salaryBand.optional(),
@@ -112,6 +133,7 @@ const roleUpdateSchema = z
     jobFamily: jobFamily.optional(),
     subFamily: subFamily.optional(),
     jd: roleJd.optional(),
+    customQuestions: customQuestions.optional(),
     requiredSkills: z.array(z.string()).optional(),
     niceToHaveSkills: z.array(z.string()).optional(),
     salaryBand: salaryBand.optional(),

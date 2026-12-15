@@ -20,6 +20,8 @@ export interface ApplicationRow {
   status: string;
   stage: string;
   why_message: string | null;
+  /** Serialized CustomAnswer[] snapshotted at apply time (contract 1.26.0), or null. */
+  custom_answers_json: string | null;
   profile_snapshot_json: string;
   fit_breakdown_json: string;
   fit_score: number;
@@ -52,6 +54,8 @@ export interface ApplicationWriteFields {
    */
   scoringStatus?: 'provisional' | 'complete' | 'failed';
   whyMessage?: string;
+  /** Serialized CustomAnswer[] (contract 1.26.0) — snapshotted answers to the role's custom questions. */
+  customAnswersJson?: string;
 }
 
 /** Find an application for a (candidate, role) pair, or undefined. Backs the 409 duplicate check. */
@@ -76,10 +80,10 @@ export function insertApplication(db: Db, fields: ApplicationWriteFields): Appli
   const now = nowIso();
   db.prepare(
     `INSERT INTO applications
-       (id, role_id, candidate_id, status, stage, why_message,
+       (id, role_id, candidate_id, status, stage, why_message, custom_answers_json,
         profile_snapshot_json, fit_breakdown_json, fit_score, scoring_version, scoring_status,
         created_at, updated_at)
-     VALUES (@id, @role_id, @candidate_id, 'new', 'applied', @why_message,
+     VALUES (@id, @role_id, @candidate_id, 'new', 'applied', @why_message, @custom_answers_json,
         @profile_snapshot_json, @fit_breakdown_json, @fit_score, @scoring_version, @scoring_status,
         @now, @now)`,
   ).run({
@@ -87,6 +91,7 @@ export function insertApplication(db: Db, fields: ApplicationWriteFields): Appli
     role_id: fields.roleId,
     candidate_id: fields.candidateId,
     why_message: fields.whyMessage ?? null,
+    custom_answers_json: fields.customAnswersJson ?? null,
     profile_snapshot_json: fields.profileSnapshotJson,
     fit_breakdown_json: fields.fitBreakdownJson,
     fit_score: fields.fitScore,

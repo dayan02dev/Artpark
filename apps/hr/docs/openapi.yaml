@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ARTPARK Talent & Hiring Engine API
-  version: 1.23.0
+  version: 1.26.0
   license:
     name: UNLICENSED
     url: https://artpark.in
@@ -1838,6 +1838,69 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /dashboard/tir-summary:
+    get:
+      tags: [ops]
+      operationId: getTirSummary
+      summary: Per-TIR rollup for the admin dashboard (contract 1.24.0)
+      description: |
+        For every TIR who owns at least one role: roles posted, live roles, total applicants, and
+        matched (≥ threshold) applicants. ADMIN view — unscoped across all TIRs. HR-only.
+      responses:
+        '200':
+          description: One row per TIR.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TirSummaryItem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /dashboard/pipeline-summary:
+    get:
+      tags: [ops]
+      operationId: getPipelineSummary
+      summary: Aggregate pipeline-stage counts across all roles (contract 1.25.0)
+      description: |
+        The CURRENT pipeline-stage breakdown across every role: total applications in each v1 stage
+        (applied / shortlisted / interviewing / hired / rejected), plus the same breakdown per TIR /
+        company (one row each). Powers the admin Pipeline "All roles" overview. ADMIN view — unscoped
+        across all TIRs. HR-only. These are LIVE stage counts (the current `stage` of each
+        application), not the time-windowed reach-counts of `/dashboard/funnel`.
+      responses:
+        '200':
+          description: Totals + per-company stage breakdown.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelineSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /dashboard/applications-timeline:
+    get:
+      tags: [ops]
+      operationId: getApplicationsTimeline
+      summary: Applications received per week over a trailing window (contract 1.25.0)
+      description: |
+        Applications CREATED per ISO week over the last `weeks` weeks (derived from `audit_log`
+        `application.created` events), for the admin "Applications over time" trend chart. ADMIN view
+        — unscoped across all TIRs. HR-only.
+      parameters:
+        - name: weeks
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 52, default: 10 }
+          description: How many trailing weeks to return (default 10, newest last).
+      responses:
+        '200':
+          description: One bucket per week, oldest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicationsTimeline' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /ops/outbox:
     get:
       tags: [ops]
@@ -2281,6 +2344,88 @@ components:
           type: array
           items: { type: string }
           description: Nice-to-have bullets (optional).
+    CustomQuestionType:
+      type: string
+      description: |
+        The answer format of a TIR-authored custom application question (contract 1.26.0).
+        `short_text`/`long_text` are free text; `yes_no` is a boolean choice; `single_choice` picks one
+        of `options`; `multi_select` picks any number of `options`.
+      enum: [short_text, long_text, yes_no, single_choice, multi_select]
+    CustomQuestion:
+      type: object
+      description: |
+        One custom application question a TIR attaches to a role (contract 1.26.0). Candidates answer
+        these when applying on the careers page; a `required` question blocks submission if left blank.
+        `id` is server-assigned and stable across edits. `options` is present only for the choice types.
+      required: [id, label, type, required]
+      additionalProperties: false
+      properties:
+        id: { type: string, description: Server-assigned stable id. }
+        label:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 300,
+            description: The question text shown to the candidate.,
+          }
+        type: { $ref: '#/components/schemas/CustomQuestionType' }
+        required:
+          {
+            type: boolean,
+            description: When true,
+            the candidate must answer to apply (enforced server-side).,
+          }
+        options:
+          type: array
+          maxItems: 10
+          items: { type: string, minLength: 1, maxLength: 150 }
+          description: The selectable options — required for `single_choice`/`multi_select`, absent/ignored otherwise.
+    CustomQuestionInput:
+      type: object
+      description: |
+        A custom question as authored by the TIR (contract 1.26.0). Like CustomQuestion but `id` is
+        OPTIONAL — the server assigns one to a new question and preserves an existing id when present,
+        so edits keep stable ids (and the candidate answers that reference them).
+      required: [label, type]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        label: { type: string, minLength: 1, maxLength: 300 }
+        type: { $ref: '#/components/schemas/CustomQuestionType' }
+        required: { type: boolean, default: false }
+        options:
+          type: array
+          maxItems: 10
+          items: { type: string, minLength: 1, maxLength: 150 }
+    CustomAnswer:
+      type: object
+      description: |
+        A candidate's answer to one custom question, snapshotted at apply time (contract 1.26.0). The
+        question `label`/`type` are copied in so the TIR always sees the exact question that was asked,
+        even if the role's questions are later edited or removed. `answer` is a string for text/yes_no/
+        single_choice, or a string array for multi_select.
+      required: [questionId, label, type, answer]
+      additionalProperties: false
+      properties:
+        questionId: { type: string }
+        label: { type: string }
+        type: { $ref: '#/components/schemas/CustomQuestionType' }
+        answer:
+          oneOf:
+            - { type: string }
+            - { type: array, items: { type: string } }
+          description: A string (text/yes_no/single_choice) or an array of strings (multi_select).
+    CustomAnswerInput:
+      type: object
+      description: A candidate's answer submitted at apply time (contract 1.26.0); the server snapshots the question.
+      required: [questionId, answer]
+      additionalProperties: false
+      properties:
+        questionId: { type: string }
+        answer:
+          oneOf:
+            - { type: string }
+            - { type: array, items: { type: string } }
     Role:
       type: object
       description: Full role (HR view).
@@ -2308,7 +2453,25 @@ components:
           description: |
             The owning TIR company's one-line overview (contract 1.22.0), shown on the candidate-facing
             role so they know which company they're applying to. Absent for roles with no TIR owner.
+        ownerId:
+          type: string
+          nullable: true
+          description: |
+            The user id of the TIR who posted this role (contract 1.24.0), or null for an HR-admin-owned
+            role. Admin-facing: lets HR see which TIR a role belongs to. Derived from created_by.
+        ownerName:
+          type: string
+          nullable: true
+          description: |
+            Display name of the TIR who posted this role (contract 1.24.0), joined from the owner's user
+            account; null for an HR-admin-owned role. Admin-facing ("Posted by").
         jd: { $ref: '#/components/schemas/RoleJD' }
+        customQuestions:
+          type: array
+          items: { $ref: '#/components/schemas/CustomQuestion' }
+          description: |
+            TIR-authored custom application questions (contract 1.26.0). Candidates answer these when
+            applying; required ones block submission. Echoed on PublicRole so the careers page renders them.
         requiredSkills:
           type: array
           items: { type: string }
@@ -2367,6 +2530,11 @@ components:
         jobFamily: { $ref: '#/components/schemas/JobFamily' }
         subFamily: { $ref: '#/components/schemas/SubFamily' }
         jd: { $ref: '#/components/schemas/RoleJD' }
+        customQuestions:
+          type: array
+          maxItems: 15
+          items: { $ref: '#/components/schemas/CustomQuestionInput' }
+          description: TIR-authored custom application questions (contract 1.26.0).
         requiredSkills:
           type: array
           items: { type: string }
@@ -2388,6 +2556,11 @@ components:
         jobFamily: { $ref: '#/components/schemas/JobFamily' }
         subFamily: { $ref: '#/components/schemas/SubFamily' }
         jd: { $ref: '#/components/schemas/RoleJD' }
+        customQuestions:
+          type: array
+          maxItems: 15
+          items: { $ref: '#/components/schemas/CustomQuestionInput' }
+          description: TIR-authored custom application questions (contract 1.26.0).
         requiredSkills:
           type: array
           items: { type: string }
@@ -2508,6 +2681,12 @@ components:
             applyable — the candidate UI disables Apply and shows a "Demo role" badge. Absent/false for a
             normal role.
         jd: { $ref: '#/components/schemas/RoleJD' }
+        customQuestions:
+          type: array
+          items: { $ref: '#/components/schemas/CustomQuestion' }
+          description: |
+            TIR-authored custom application questions (contract 1.26.0) the candidate must answer when
+            applying on the careers page; required ones block submission.
         postedAt: { $ref: '#/components/schemas/Timestamp' }
     PublishRequest:
       type: object
@@ -3444,6 +3623,13 @@ components:
         whyMessage:
           type: string
           description: Optional candidate note ("why you applied").
+        customAnswers:
+          type: array
+          description: |
+            The candidate's answers to the role's custom questions, snapshotted at apply time (contract
+            1.26.0) — each carries the question label + type so HR/the TIR always sees the exact question.
+            Absent for a role with no custom questions (or an application made before the feature).
+          items: { $ref: '#/components/schemas/CustomAnswer' }
         fit: { $ref: '#/components/schemas/FitBreakdown' }
         scoringVersion:
           type: string
@@ -3520,6 +3706,14 @@ components:
       properties:
         roleId: { $ref: '#/components/schemas/Id' }
         whyMessage: { type: string }
+        customAnswers:
+          type: array
+          maxItems: 15
+          description: |
+            The candidate's answers to the role's custom questions (contract 1.26.0). The server
+            validates them against the role's questions — every required question must be answered
+            (else 422) — and snapshots the question label/type onto the stored answer.
+          items: { $ref: '#/components/schemas/CustomAnswerInput' }
     ApplicationDecision:
       type: object
       required: [status]
@@ -3740,6 +3934,80 @@ components:
           type: [integer, 'null']
           minimum: 0
           description: Median create→hired days over the window; null before any hire.
+    TirSummaryItem:
+      type: object
+      description: One TIR's rollup for the admin dashboard "By TIR" table (contract 1.24.0).
+      required: [ownerId, ownerName, totalRoles, liveRoles, totalApplications, matchedApplications]
+      properties:
+        ownerId: { type: string }
+        ownerName: { type: string }
+        tirEntity:
+          { type: string, nullable: true, description: "The TIR's company label, or null." }
+        totalRoles: { type: integer, minimum: 0 }
+        liveRoles: { type: integer, minimum: 0 }
+        totalApplications: { type: integer, minimum: 0 }
+        matchedApplications: { type: integer, minimum: 0 }
+    StageCounts:
+      type: object
+      description: >
+        Count of applications currently in each v1 pipeline stage. All fields present (0 when empty),
+        so a consumer never has to guess a missing stage.
+      required: [applied, shortlisted, interviewing, hired, rejected, total]
+      properties:
+        applied: { type: integer, minimum: 0 }
+        shortlisted: { type: integer, minimum: 0 }
+        interviewing: { type: integer, minimum: 0 }
+        hired: { type: integer, minimum: 0 }
+        rejected: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 0, description: Sum across all five stages. }
+    PipelineCompanyRow:
+      type: object
+      description: One TIR / company's current pipeline-stage breakdown (admin Pipeline overview, 1.25.0).
+      required: [ownerId, ownerName, roleId, counts]
+      properties:
+        ownerId: { type: string }
+        ownerName: { type: string }
+        tirEntity:
+          { type: string, nullable: true, description: "The TIR's company label, or null." }
+        roleId:
+          type: string
+          description: >
+            A role owned by this TIR to open when the admin clicks the row (the owner's most-recent
+            role). Null only if the owner somehow has no role.
+          nullable: true
+        counts: { $ref: '#/components/schemas/StageCounts' }
+    PipelineSummary:
+      type: object
+      description: >
+        Aggregate CURRENT pipeline-stage counts across all roles, plus a per-company breakdown. Backs
+        the admin Pipeline "All roles" overview (contract 1.25.0). HR-only, unscoped.
+      required: [totals, companies]
+      properties:
+        totals: { $ref: '#/components/schemas/StageCounts' }
+        companies:
+          type: array
+          description: One row per TIR who owns at least one role, busiest first.
+          items: { $ref: '#/components/schemas/PipelineCompanyRow' }
+    TimelineBucket:
+      type: object
+      description: Applications created in one ISO week (admin "Applications over time" chart, 1.25.0).
+      required: [weekStart, count]
+      properties:
+        weekStart:
+          type: string
+          format: date
+          description: The Monday (ISO week start) of the bucket, YYYY-MM-DD.
+        count: { type: integer, minimum: 0, description: Applications created that week. }
+    ApplicationsTimeline:
+      type: object
+      description: >
+        Applications received per week over a trailing window, oldest bucket first (contract 1.25.0).
+      required: [weeks, buckets]
+      properties:
+        weeks: { type: integer, minimum: 1, description: Number of weekly buckets returned. }
+        buckets:
+          type: array
+          items: { $ref: '#/components/schemas/TimelineBucket' }
     OutboxMessage:
       type: object
       description: A mock-mailer message (OTP or automated status email), for the dev outbox viewer.

@@ -24,9 +24,12 @@ import type {
   RoleJD,
   SalaryBand,
   RoleApprovalRound,
+  CustomQuestion,
+  CustomQuestionInput,
 } from '@artpark/shared-types';
 import { isValidFamilySubPair } from '@artpark/shared-types';
 import type { Db } from '../db/index.js';
+import { newId } from '../db/ids.js';
 import { ApiError } from '../http/errors.js';
 import { writeAudit } from '../audit/audit-log.js';
 import type { Persona } from '../auth/principal.js';
@@ -54,7 +57,11 @@ import {
   latestRoundsForRoles,
   type RoleApprovalRow,
 } from '../repositories/role-approvals.repo.js';
-import { findUsersByPersona, findUserById } from '../repositories/users.repo.js';
+import {
+  findUsersByPersona,
+  findUserById,
+  findUserNamesByIds,
+} from '../repositories/users.repo.js';
 import { sendMail } from '../integrations/mailer.js';
 import { roleApprovedForHr } from '../integrations/email-templates.js';
 
@@ -139,24 +146,37 @@ function currentMaterialHash(row: RoleRowWithCounts): string {
  */
 function enrichRole(db: Db, row: RoleRowWithCounts): Role {
   const latest = latestRoundForRole(db, row.id);
-  return applyApprovalEnrichment(row, latest);
+  const ownerName = row.created_by ? (findUserById(db, row.created_by)?.name ?? null) : null;
+  return applyApprovalEnrichment(row, latest, ownerName);
 }
 
-/** Enrich a page of roles with one batched latest-round query (no N+1). */
+/** Enrich a page of roles with one batched latest-round + owner-name query (no N+1). */
 function enrichRoles(db: Db, rows: RoleRowWithCounts[]): Role[] {
   const latestByRole = latestRoundsForRoles(
     db,
     rows.map((r) => r.id),
   );
-  return rows.map((r) => applyApprovalEnrichment(r, latestByRole.get(r.id)));
+  // Resolve the owning TIR names for all rows in one query (admin "posted by" labels).
+  const ownerNames = findUserNamesByIds(
+    db,
+    rows.map((r) => r.created_by).filter((id): id is string => id !== null),
+  );
+  return rows.map((r) =>
+    applyApprovalEnrichment(
+      r,
+      latestByRole.get(r.id),
+      r.created_by ? (ownerNames.get(r.created_by) ?? null) : null,
+    ),
+  );
 }
 
 /** Attach `latestApproval` + `needsReapproval` to a mapped role from its latest round row. */
 function applyApprovalEnrichment(
   row: RoleRowWithCounts,
   latest: RoleApprovalRow | undefined,
+  ownerName?: string | null,
 ): Role {
-  const role = rowToRole(row);
+  const role = rowToRole(row, ownerName);
   if (latest) role.latestApproval = rowToApprovalSummary(latest);
   // needsReapproval: an approved/live role whose material fields no longer match the approval
   // snapshot. The guard normally reverts such an edit to `submitted`, so this is a defensive read.
@@ -183,6 +203,41 @@ function salaryColumn(band: SalaryBand | undefined): string | null {
 /** Serialise a skill list to its column string, or null when absent (empty array stays as `[]`). */
 function skillsColumn(skills: string[] | undefined): string | null {
   return skills === undefined ? null : JSON.stringify(skills);
+}
+
+const CHOICE_TYPES = new Set(['single_choice', 'multi_select']);
+
+/**
+ * Normalise + serialise the TIR's custom questions to the column string, or null when absent.
+ * Assigns a stable id to each new question (`newId('q')`) and PRESERVES an existing id so edits keep
+ * the id candidate answers reference. Drops `options` for non-choice types and requires ≥1 option for
+ * choice types (else 422). Trims labels/options. An empty array serialises to `[]` (questions cleared).
+ */
+function customQuestionsColumn(questions: CustomQuestionInput[] | undefined): string | null {
+  if (questions === undefined) return null;
+  const normalized: CustomQuestion[] = questions.map((q) => {
+    const label = q.label.trim();
+    if (!label) throw ApiError.unprocessable('A custom question needs a label', 'INVALID_QUESTION');
+    const isChoice = CHOICE_TYPES.has(q.type);
+    let options: string[] | undefined;
+    if (isChoice) {
+      options = (q.options ?? []).map((o) => o.trim()).filter((o) => o.length > 0);
+      if (options.length < 1) {
+        throw ApiError.unprocessable(
+          `Question "${label}" needs at least one option`,
+          'INVALID_QUESTION',
+        );
+      }
+    }
+    return {
+      id: q.id ?? newId('q'),
+      label,
+      type: q.type,
+      required: q.required ?? false,
+      ...(options !== undefined ? { options } : {}),
+    };
+  });
+  return JSON.stringify(normalized);
 }
 
 /**
@@ -221,6 +276,7 @@ export function createRole(db: Db, actor: Actor, input: RoleCreate): Role {
     job_family: input.jobFamily,
     sub_family: input.subFamily ?? null,
     jd_json: jdColumn(input.jd),
+    custom_questions_json: customQuestionsColumn(input.customQuestions),
     required_skills_json: skillsColumn(input.requiredSkills),
     nice_to_have_skills_json: skillsColumn(input.niceToHaveSkills),
     salary_band_json: salaryColumn(input.salaryBand),
@@ -290,20 +346,24 @@ export function updateRole(db: Db, actor: Actor, id: string, input: RoleUpdate):
     throw ApiError.unprocessable('A closed role cannot be edited', 'ROLE_IMMUTABLE');
   }
 
-  // CS3 edit-window enforcement (belt-and-braces on top of the `edit_role` capability): the author (HM)
-  // owns a draft; HR owns an approved/live role. A `submitted` role is locked for everyone (finance is
-  // deciding). Distinguish the actor by whether they hold the authoring capability.
-  const isAuthor = actor.capabilities?.includes('create_role') ?? false;
+  // Edit-window enforcement, gated on OWNERSHIP (not the `create_role` capability). Under the
+  // direct-TIR-publish model a TIR owns their role end-to-end (draft → live), so an owner-scoped
+  // editor (a TIR, verified above to own this role) may edit it at ANY status except the two that are
+  // genuinely locked: `closed` (immutable, handled above) and `submitted` (finance is deciding — no
+  // one edits it). HR (unscoped) keeps the approved/live-only window it always had. The old check used
+  // `has('create_role')` to mean "drafts-only author", but a TIR holds that capability for the role's
+  // whole life, which wrongly 422'd every edit to their own approved/live role.
   const status = existing.status;
-  if (isAuthor) {
-    if (status !== 'draft') {
+  if (ownerScope) {
+    // TIR (owner of this role): locked only while submitted; otherwise editable (draft/approved/live).
+    if (status === 'submitted') {
       throw ApiError.unprocessable(
-        `A ${status} role can't be edited by the hiring manager (drafts only)`,
+        'A submitted role is locked while finance reviews it',
         'NOT_EDITABLE',
       );
     }
   } else {
-    // HR (and any non-author editor): only an approved or live role.
+    // HR (and any other unscoped editor): only an approved or live role.
     if (status !== 'approved' && status !== 'live') {
       throw ApiError.unprocessable(
         `HR can only edit an approved or live role (this one is ${status})`,
@@ -329,6 +389,8 @@ export function updateRole(db: Db, actor: Actor, id: string, input: RoleUpdate):
   if (input.jobFamily !== undefined) fields.job_family = input.jobFamily;
   if (input.subFamily !== undefined) fields.sub_family = input.subFamily;
   if (input.jd !== undefined) fields.jd_json = jdColumn(input.jd);
+  if (input.customQuestions !== undefined)
+    fields.custom_questions_json = customQuestionsColumn(input.customQuestions);
   if (input.requiredSkills !== undefined)
     fields.required_skills_json = skillsColumn(input.requiredSkills);
   if (input.niceToHaveSkills !== undefined)
