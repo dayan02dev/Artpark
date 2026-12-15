@@ -94,6 +94,14 @@ Parameters:
       advancing an application to 'offered' does not by itself grant access.
       Empty string disables the allow-list (every offered/onboarded founder
       gets in), which is the intended end state.
+  HrProvisionKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >-
+      Shared secret the HR service sends to POST /auth/provision to issue
+      hiring-portal staff accounts in the single-login identity. Empty
+      disables the endpoint.
 
   VipMemoWriterModel:
     Type: String
@@ -164,6 +172,7 @@ Globals:
         SIP_SUBMISSIONS_CLOSED: !Ref SipSubmissionsClosed
         # Founder Portal soft-launch allow-list (see the parameter above).
         FOUNDER_PORTAL_ALLOWLIST: !Ref FounderPortalAllowlist
+        HR_PROVISION_KEY: !Ref HrProvisionKey
         # VIP memo generation: API publishes memo_id to the queue, the
         # VipMemoFunction worker consumes it.
         VIP_MEMO_QUEUE_URL: !Ref VipMemoQueue
@@ -220,6 +229,9 @@ Resources:
           - - "https://apply.artpark.in"
             - "https://apply.artpark.info"
             - "https://ap-os-git-release-sip-launch-v1-artpark.vercel.app"
+            # Careers + hiring portals sign in through /auth/* (single login).
+            - "https://www.artpark.in"
+            - "https://hiring.artpark.in"
           - - "https://apply.artpark.info"
             - "https://ap-os-git-staging-artpark.vercel.app"
             - "https://ap-os-git-staging-rolebaseddashboard-artpark.vercel.app"

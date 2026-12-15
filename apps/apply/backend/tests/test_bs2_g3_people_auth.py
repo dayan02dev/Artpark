@@ -333,6 +333,26 @@ def test_set_password_same_password_is_422_not_500(client, monkeypatch):
     assert r.json()["error"]["code"] == "same_password"
 
 
+@pytest.mark.parametrize("gotrue_msg", [
+    "Password should contain at least one character of each: abcdefghijklmnopqrstuvwxyz, "
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ, 0123456789, !@#$%^&*()_+-=[]{};'\\:\"|<>?,./`~",
+    "Password should be at least 8 characters.",
+])
+def test_set_password_gotrue_weak_password_is_422(client, monkeypatch, gotrue_msg):
+    """GoTrue's admin API words weak-password rejections as 'Password should …'.
+    They must surface as 422 weak_password, not a generic 500."""
+    admin = MagicMock()
+    admin.auth.admin.get_user_by_id.return_value = SimpleNamespace(user=SimpleNamespace(app_metadata={}))
+    admin.auth.admin.update_user_by_id.side_effect = Exception(gotrue_msg)
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    fastapi_app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": "u", "email": "u@x.com", "track": None, "roles": []}
+    r = client.post("/auth/set-password", json={"password": "weakpass1"},
+                    headers={"Authorization": "Bearer t"})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "weak_password"
+
+
 # ── S2-SH-21 ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("tir,sip,expected", [(True, True, False), (True, False, True),
                                               (False, True, True), (False, False, True)])

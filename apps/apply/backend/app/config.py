@@ -160,6 +160,11 @@ class Settings(BaseSettings):
     # keep a value set during the soft launch. Matching is case-insensitive.
     founder_portal_allowlist: str = ""
 
+    # ── HR hiring-portal identity provisioning ──────────────────
+    # Shared secret the HR service sends as X-Provision-Key to
+    # POST /auth/provision. Empty disables the endpoint (503).
+    hr_provision_key: str = ""
+
     # ── Staff-hidden applications ───────────────────────────────
     # Comma-separated application ids kept out of every staff-facing count,
     # list and queue (admin / leadership / reviewer / jury). The founder and
