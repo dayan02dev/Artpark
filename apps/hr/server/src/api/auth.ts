@@ -23,6 +23,7 @@ import { fetchIdentityUser } from '../auth/identity.js';
 import { issueHandoff, redeemHandoff } from '../auth/handoff.js';
 import {
   exchangeIdentitySession,
+  hiringAccessPersona,
   refreshSession,
   requestStaffOtp,
   staffPasswordSignIn,
@@ -43,6 +44,8 @@ const handoffRedeemSchema = z.object({ code: z.string().min(1).max(200) }).stric
 
 // ── rate limiters (dev-grade, per IP; hardened in 4.A.1) ──
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
+// The access probe runs on every apply-portal page load, so it gets its own, larger budget.
+const accessLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 120 });
 // The code request is keyed by IP + email so one client can't spam a victim's inbox.
 const staffOtpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -115,6 +118,21 @@ authRouter.post(
     if (!identity) throw ApiError.unauthorized('Invalid or expired sign-in');
     const session = exchangeIdentitySession(db(req), identity, 'hiring', { auditDenial: false });
     res.status(200).json(issueHandoff(session, identity.email.trim().toLowerCase()));
+  }),
+);
+
+// POST /auth/handoff/access → { persona }
+// The apply portals' role switcher asks whether the signed-in identity can enter the hiring portal.
+// 403 NO_PORTAL_ACCESS otherwise. Read-only: no link, no audit, no code issued.
+authRouter.post(
+  '/auth/handoff/access',
+  accessLimiter,
+  validate({ body: handoffSchema }),
+  asyncHandler(async (req, res) => {
+    const { accessToken } = req.body as z.infer<typeof handoffSchema>;
+    const identity = await fetchIdentityUser(accessToken);
+    if (!identity) throw ApiError.unauthorized('Invalid or expired sign-in');
+    res.status(200).json({ persona: hiringAccessPersona(db(req), identity) });
   }),
 );
 

@@ -40,6 +40,7 @@ export const OPERATIONS: Readonly<Record<ClientOperationId, OperationInfo>> = {
   hrLogin: { method: 'post', path: '/auth/hr/login' },
   createHandoff: { method: 'post', path: '/auth/handoff' },
   createHandoffWithPassword: { method: 'post', path: '/auth/handoff/password' },
+  getHiringAccess: { method: 'post', path: '/auth/handoff/access' },
   redeemHandoff: { method: 'post', path: '/auth/handoff/redeem' },
   refreshToken: { method: 'post', path: '/auth/refresh' },
   getMe: { method: 'get', path: '/auth/me' },

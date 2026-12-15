@@ -107,6 +107,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/handoff/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Whether a signed-in identity can enter the hiring portal
+         * @description Called by the apply portals' role switcher (apply.artpark.in) to decide whether to offer the
+         *     hiring portal. Resolves the identity exactly like `POST /auth/session` with `portal: hiring`,
+         *     but writes nothing: no identity link, no audit, no code. 403 `NO_PORTAL_ACCESS` when the
+         *     identity is not hiring staff.
+         */
+        post: operations["getHiringAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/handoff/password": {
         parameters: {
             query?: never;
@@ -1572,6 +1595,9 @@ export interface components {
             /** @description Single-use; valid for 60 seconds. */
             code: string;
             expiresAt: components["schemas"]["Timestamp"];
+        };
+        HiringAccess: {
+            persona: components["schemas"]["Persona"];
         };
         HandoffRedeem: {
             code: string;
@@ -3094,6 +3120,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HandoffCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getHiringAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description The identity has hiring access, as this persona. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiringAccess"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -84,11 +84,12 @@ describe('operation registry drift guard (client ↔ contract)', () => {
     // 66 = 68 − candidate OTP request/verify − googleSignIn − getLatestOtp + exchangeSession +
     //      requestStaffOtp (1.27.0 — single login).
     // 69 = 66 + createHandoff + createHandoffWithPassword + redeemHandoff (1.28.0).
-    expect(contractOps.length).toBe(69);
+    // 70 = 69 + getHiringAccess (1.29.0).
+    expect(contractOps.length).toBe(70);
     expect(new Set(contractOps.map((o) => o.operationId)).size).toBe(contractOps.length);
     const stubCount = contractOps.filter((o) => V1_1_SUFFIX.test(o.operationId)).length;
     expect(stubCount).toBe(5);
-    expect(contractOps.length - stubCount).toBe(64); // central sign-in hand-off (1.28.0)
+    expect(contractOps.length - stubCount).toBe(65); // hiring access probe (1.29.0)
   });
 
   it('covers every v1 (non-stub) contract operation with the same method + path', () => {

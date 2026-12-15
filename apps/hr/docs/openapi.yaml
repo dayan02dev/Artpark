@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ARTPARK Talent & Hiring Engine API
-  version: 1.28.0
+  version: 1.29.0
   license:
     name: UNLICENSED
     url: https://artpark.in
@@ -23,6 +23,8 @@ info:
       (actor, persona, action, entity, payload). Noted per-operation as `x-audit: true`.
 
     ## Changelog (recent)
+    - **1.29.0** — `POST /auth/handoff/access` (identity token → `HiringAccess`): read-only check the
+      apply portals' role switcher uses to offer the hiring portal. Additive.
     - **1.28.0** — Hand-off from the central ARTPARK sign-in page (apply.artpark.in) to the hiring
       portal: `POST /auth/handoff` (identity token) and `POST /auth/handoff/password` (HR-issued
       password) park a hiring session under a one-time code; the portal redeems it at
@@ -335,6 +337,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HandoffCode'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/handoff/access:
+    post:
+      tags: [auth]
+      operationId: getHiringAccess
+      summary: Whether a signed-in identity can enter the hiring portal
+      description: |
+        Called by the apply portals' role switcher (apply.artpark.in) to decide whether to offer the
+        hiring portal. Resolves the identity exactly like `POST /auth/session` with `portal: hiring`,
+        but writes nothing: no identity link, no audit, no code. 403 `NO_PORTAL_ACCESS` when the
+        identity is not hiring staff.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HandoffRequest'
+      responses:
+        '200':
+          description: The identity has hiring access, as this persona.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HiringAccess'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -2267,6 +2299,11 @@ components:
       properties:
         code: { type: string, description: 'Single-use; valid for 60 seconds.' }
         expiresAt: { $ref: '#/components/schemas/Timestamp' }
+    HiringAccess:
+      type: object
+      required: [persona]
+      properties:
+        persona: { $ref: '#/components/schemas/Persona' }
     HandoffRedeem:
       type: object
       required: [code]

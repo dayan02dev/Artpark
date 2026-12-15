@@ -691,6 +691,42 @@ describe('hand-off to the hiring portal (POST /auth/handoff, /auth/handoff/passw
     expect(body<ErrorBody>(again).error).toEqual(EXPIRED);
   });
 
+  it('access probe: staff → their persona, others → 403; writes nothing', async () => {
+    seedUser(ctx.db, { id: 'u_hm', email: 'hm@artpark.in', persona: 'hiring_manager' });
+    users['tok-hm'] = { id: 'idp-hm', email: 'HM@artpark.in', email_confirmed_at: CONFIRMED_AT };
+    users['tok-out'] = {
+      id: 'idp-out',
+      email: 'out@example.com',
+      email_confirmed_at: CONFIRMED_AT,
+    };
+    const audits = () =>
+      (ctx.db.prepare('SELECT COUNT(*) n FROM audit_log').get() as { n: number }).n;
+    const before = audits();
+
+    const ok = await request(ctx.app)
+      .post(`${BASE}/auth/handoff/access`)
+      .send({ accessToken: 'tok-hm' });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ persona: 'hiring_manager' });
+
+    const denied = await request(ctx.app)
+      .post(`${BASE}/auth/handoff/access`)
+      .send({ accessToken: 'tok-out' });
+    expect(denied.status).toBe(403);
+    expect(body<ErrorBody>(denied).error.code).toBe('NO_PORTAL_ACCESS');
+
+    const bad = await request(ctx.app)
+      .post(`${BASE}/auth/handoff/access`)
+      .send({ accessToken: 'nope' });
+    expect(bad.status).toBe(401);
+
+    expect(audits()).toBe(before);
+    const linked = ctx.db.prepare('SELECT auth_user_id FROM users WHERE id = ?').get('u_hm') as {
+      auth_user_id: string | null;
+    };
+    expect(linked.auth_user_id).toBeNull();
+  });
+
   it('each hand-off gets its own code', async () => {
     seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
     users['tok-hr'] = { id: 'idp-hr', email: HR_EMAIL, email_confirmed_at: CONFIRMED_AT };

@@ -118,6 +118,18 @@ function isHiringStaff(user: UserRow): boolean {
 }
 
 /**
+ * The hiring persona a verified identity would sign in as, for the central apply portals' role
+ * switcher; 403 when it has no hiring access. Read-only: no identity link, no audit.
+ */
+export function hiringAccessPersona(db: Db, identity: IdentityUser): Persona {
+  const user =
+    findUserByAuthUserId(db, identity.id) ??
+    findUserByEmail(db, identity.email.trim().toLowerCase());
+  if (!user || !isHiringStaff(user)) throw ApiError.forbidden(NO_HIRING_ACCESS, 'NO_PORTAL_ACCESS');
+  return user.persona;
+}
+
+/**
  * The hiring-portal staff row for a verified identity (linking it by email); 403 when none. The
  * central sign-in page probes every sign-in for hiring access, so it skips the denial audit
  * (`auditDenial: false`) — those refusals are routine, not failed hiring sign-ins.
