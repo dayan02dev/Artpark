@@ -852,6 +852,48 @@ describe('hand-off to the hiring portal (POST /auth/handoff, /auth/handoff/passw
   );
 });
 
+describe('GET /auth/apply-portals (hiring portal role switcher)', () => {
+  let ctx: TestContext;
+  let portalsFetch: Mock<typeof fetch>;
+  beforeEach(() => {
+    ctx = makeTestContext();
+    idp.provision = { enabled: true, url: IDENTITY_API_URL, key: PROVISION_KEY };
+    portalsFetch = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json({ roles: ['leadership', 'admin'] })),
+    );
+    vi.stubGlobal('fetch', portalsFetch);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    idp.provision = { enabled: false };
+    ctx.db.close();
+  });
+
+  function portals(token?: string) {
+    const req = request(ctx.app).get(`${BASE}/auth/apply-portals`);
+    return token ? req.set('Authorization', `Bearer ${token}`) : req;
+  }
+
+  it("asks the identity API for the member's apply portals, by email, with the provisioning key", async () => {
+    seedUser(ctx.db, { id: 'u_hm', email: 'hm@artpark.in', persona: 'hiring_manager' });
+    const res = await portals(tokenFor('hiring_manager', 'u_hm'));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ roles: ['leadership', 'admin'] });
+    const [url, init] = portalsFetch.mock.calls[0] ?? [];
+    expect(String(url)).toBe(`${IDENTITY_API_URL}/auth/provision/portals`);
+    expect(new Headers(init?.headers).get('x-provision-key')).toBe(PROVISION_KEY);
+    expect(JSON.parse(String(init?.body))).toEqual({ email: 'hm@artpark.in' });
+  });
+
+  it('identity API down, or a candidate → no portals; no token → 401', async () => {
+    seedUser(ctx.db, { id: 'u_hm', email: 'hm@artpark.in', persona: 'hiring_manager' });
+    portalsFetch.mockResolvedValueOnce(Response.json({ error: 'boom' }, { status: 502 }));
+    expect((await portals(tokenFor('hiring_manager', 'u_hm'))).body).toEqual({ roles: [] });
+    expect((await portals(tokenFor('candidate', 'c_1'))).body).toEqual({ roles: [] });
+    expect((await portals()).status).toBe(401);
+  });
+});
+
 describe('refresh + me', () => {
   let ctx: TestContext;
   beforeEach(() => {

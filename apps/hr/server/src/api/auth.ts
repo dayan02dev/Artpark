@@ -19,7 +19,8 @@ import { validate } from '../http/validate.js';
 import { asyncHandler } from '../http/error-middleware.js';
 import { rateLimit } from '../http/rate-limit.js';
 import { authenticate } from '../auth/authenticate.js';
-import { fetchIdentityUser } from '../auth/identity.js';
+import { fetchApplyPortals, fetchIdentityUser } from '../auth/identity.js';
+import { findUserById } from '../repositories/users.repo.js';
 import { issueHandoff, redeemHandoff } from '../auth/handoff.js';
 import {
   exchangeIdentitySession,
@@ -46,6 +47,9 @@ const handoffRedeemSchema = z.object({ code: z.string().min(1).max(200) }).stric
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
 // The access probe runs on every apply-portal page load, so it gets its own, larger budget.
 const accessLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 120 });
+// Hand-offs need a live identity token, and a busy office shares one IP: own budget, so sign-in
+// attempts can't use up portal switching (or the reverse).
+const handoffLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60 });
 // The code request is keyed by IP + email so one client can't spam a victim's inbox.
 const staffOtpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -110,7 +114,7 @@ authRouter.post(
 // central page asks on every sign-in).
 authRouter.post(
   '/auth/handoff',
-  authLimiter,
+  handoffLimiter,
   validate({ body: handoffSchema }),
   asyncHandler(async (req, res) => {
     const { accessToken } = req.body as z.infer<typeof handoffSchema>;
@@ -154,7 +158,7 @@ authRouter.post(
 // The hiring portal trades a one-time code for the parked session. 401 for an unknown/used/expired code.
 authRouter.post(
   '/auth/handoff/redeem',
-  authLimiter,
+  handoffLimiter,
   validate({ body: handoffRedeemSchema }),
   (req, res) => {
     const { code } = req.body as z.infer<typeof handoffRedeemSchema>;
@@ -171,6 +175,19 @@ authRouter.post('/auth/refresh', authLimiter, authenticate, (req, res) => {
   const session: ContractAuthSession = refreshSession(db(req), req.principal);
   res.status(200).json(session);
 });
+
+// GET /auth/apply-portals → { roles }
+// The apply staff portals the signed-in hiring member can also open, for the hiring portal's role
+// switcher. `[]` for candidates and when the identity API can't say.
+authRouter.get(
+  '/auth/apply-portals',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    if (!req.principal) throw ApiError.unauthorized();
+    const user = req.principal.userId ? findUserById(db(req), req.principal.userId) : undefined;
+    res.status(200).json({ roles: user ? await fetchApplyPortals(user.email) : [] });
+  }),
+);
 
 // GET /auth/me → Principal (requires a valid token)
 authRouter.get('/auth/me', authenticate, (req, res) => {

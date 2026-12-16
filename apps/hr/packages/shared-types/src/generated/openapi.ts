@@ -172,6 +172,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/apply-portals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Apply staff portals the signed-in hiring member can also open
+         * @description For the hiring portal's role switcher: the apply.artpark.in staff portals (leadership,
+         *     reviewer, admin, jury, founder) the member's ARTPARK identity holds a role for, asked of the
+         *     identity API server-to-server by email. Empty for candidates, and when the identity API
+         *     can't answer.
+         */
+        get: operations["getApplyPortals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/refresh": {
         parameters: {
             query?: never;
@@ -1598,6 +1621,9 @@ export interface components {
         };
         HiringAccess: {
             persona: components["schemas"]["Persona"];
+        };
+        ApplyPortals: {
+            roles: ("leadership" | "reviewer" | "admin" | "jury" | "founder")[];
         };
         HandoffRedeem: {
             code: string;
@@ -3211,6 +3237,27 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getApplyPortals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The portal roles (possibly empty). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyPortals"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     refreshToken: {

@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { I_Search, I_Bell, I_Menu } from '../../ui/index.js';
+import { RoleSwitcher } from './RoleSwitcher.js';
 
 interface TopBarProps {
   title: string;
@@ -67,6 +68,7 @@ export function TopBar({ title, breadcrumb, action, onOpenMenu }: TopBarProps) {
             />
           </button>
           {action}
+          <RoleSwitcher />
         </div>
       </div>
     </div>

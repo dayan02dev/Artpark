@@ -39,6 +39,14 @@ export const CAREERS_BASE_URL: string = (
   'https://www.artpark.in/careers'
 ).replace(/\/+$/, '');
 
+/**
+ * The ARTPARK apply site (AP_os) — its staff portals (leadership, reviewer, admin, founder) are where
+ * the role switcher sends a member who also holds an apply role. Override via `VITE_APPLY_URL`.
+ */
+export const APPLY_BASE_URL: string = (
+  (import.meta.env?.['VITE_APPLY_URL'] as string | undefined) ?? 'https://apply.artpark.in'
+).replace(/\/+$/, '');
+
 /** The careers host without the scheme, for compact labels (e.g. "www.artpark.in/careers"). */
 export const CAREERS_HOST: string = CAREERS_BASE_URL.replace(/^https?:\/\//i, '');
 

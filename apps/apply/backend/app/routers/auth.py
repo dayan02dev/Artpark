@@ -40,6 +40,8 @@ from ..models.auth import (
     OTPRequest,
     OTPVerify,
     PasswordSignIn,
+    ProvisionPortalsRequest,
+    ProvisionPortalsResponse,
     ProvisionRequest,
     ProvisionResponse,
     RefreshRequest,
@@ -661,13 +663,46 @@ async def patch_my_track(
 # never self-signed-up. On a staff member's first single-login sign-in the HR
 # service calls this with the shared HR_PROVISION_KEY so the account exists in
 # this Supabase project. A narrow server-to-server door: it can create an
-# account, and it never reads, changes or reveals anything about an existing
-# one beyond its id.
+# account, and it never changes or reveals anything about an existing one
+# beyond its id and which staff portals it can open (for the hiring portal's
+# role switcher).
+
+STAFF_PORTAL_ROLES = ("leadership", "reviewer", "admin", "jury", "founder")
+
 
 def _find_user_id_by_email(admin, email: str) -> str | None:
     rows = (admin.table("profiles").select("id").eq("email", email)
             .limit(1).execute().data or [])
     return rows[0]["id"] if rows else None
+
+
+def _provision_key_error(sent: str | None):
+    """The error response for a disabled/missing/wrong provisioning key, else None."""
+    expected = settings.hr_provision_key
+    if not expected:
+        return _error(status.HTTP_503_SERVICE_UNAVAILABLE, "provision_disabled",
+                      "Identity provisioning is not configured.")
+    if not sent or not hmac.compare_digest(sent.encode(), expected.encode()):
+        return _error(status.HTTP_403_FORBIDDEN, "forbidden", "Invalid provisioning key.")
+    return None
+
+
+@router.post("/provision/portals", response_model=ProvisionPortalsResponse)
+async def provision_portals(
+    payload: ProvisionPortalsRequest,
+    x_provision_key: Annotated[str | None, Header()] = None,
+):
+    denied = _provision_key_error(x_provision_key)
+    if denied:
+        return denied
+    admin = get_admin_client()
+    user_id = _find_user_id_by_email(admin, payload.email.lower().strip())
+    if not user_id:
+        return ProvisionPortalsResponse(roles=[])
+    rows = (admin.table("user_roles").select("role").eq("user_id", user_id)
+            .execute().data or [])
+    held = {row["role"] for row in rows}
+    return ProvisionPortalsResponse(roles=[r for r in STAFF_PORTAL_ROLES if r in held])
 
 
 @router.post("/provision", response_model=ProvisionResponse)
@@ -676,14 +711,9 @@ async def provision_identity(
     request: Request,
     x_provision_key: Annotated[str | None, Header()] = None,
 ):
-    expected = settings.hr_provision_key
-    if not expected:
-        return _error(status.HTTP_503_SERVICE_UNAVAILABLE, "provision_disabled",
-                      "Identity provisioning is not configured.")
-    if not x_provision_key or not hmac.compare_digest(
-        x_provision_key.encode(), expected.encode()
-    ):
-        return _error(status.HTTP_403_FORBIDDEN, "forbidden", "Invalid provisioning key.")
+    denied = _provision_key_error(x_provision_key)
+    if denied:
+        return denied
 
     email = payload.email.lower().strip()
     req_id = _new_request_id()

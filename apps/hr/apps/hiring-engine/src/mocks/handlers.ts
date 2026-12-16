@@ -256,6 +256,9 @@ export const testStatsHandlers = [
 
 /** Sign-in + roles + public roles — TEST-ONLY (dev talks to the real servers). */
 export const testHandlers = [
+  // ── GET /auth/apply-portals — the apply staff portals for the role switcher (none by default) ──
+  http.get(`${BASE}/auth/apply-portals`, () => HttpResponse.json({ roles: [] })),
+
   // ── POST /auth/hr/login — staff email + password → the hiring session of its staff row ──
   http.post(`${BASE}/auth/hr/login`, async ({ request }) => {
     const { email, password } = (await request.json()) as Partial<HrLogin>;

@@ -116,11 +116,7 @@ export function Sidebar({
             }}
             className="flex items-center gap-2"
           >
-            <img
-              src="/artpark-iisc-logo.webp"
-              alt="ARTPARK"
-              style={{ height: '32px' }}
-            />
+            <img src="/artpark-iisc-logo.webp" alt="ARTPARK" style={{ height: '32px' }} />
           </a>
           {/* Close button — mobile drawer only. */}
           <button

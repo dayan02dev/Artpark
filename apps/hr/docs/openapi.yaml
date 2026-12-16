@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ARTPARK Talent & Hiring Engine API
-  version: 1.29.0
+  version: 1.30.0
   license:
     name: UNLICENSED
     url: https://artpark.in
@@ -23,6 +23,8 @@ info:
       (actor, persona, action, entity, payload). Noted per-operation as `x-audit: true`.
 
     ## Changelog (recent)
+    - **1.30.0** — `GET /auth/apply-portals` (`ApplyPortals`): the apply staff portals a signed-in
+      hiring member can also open, for the hiring portal's role switcher. Additive.
     - **1.29.0** — `POST /auth/handoff/access` (identity token → `HiringAccess`): read-only check the
       apply portals' role switcher uses to offer the hiring portal. Additive.
     - **1.28.0** — Hand-off from the central ARTPARK sign-in page (apply.artpark.in) to the hiring
@@ -425,6 +427,25 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/apply-portals:
+    get:
+      tags: [auth]
+      operationId: getApplyPortals
+      summary: Apply staff portals the signed-in hiring member can also open
+      description: |
+        For the hiring portal's role switcher: the apply.artpark.in staff portals (leadership,
+        reviewer, admin, jury, founder) the member's ARTPARK identity holds a role for, asked of the
+        identity API server-to-server by email. Empty for candidates, and when the identity API
+        can't answer.
+      responses:
+        '200':
+          description: The portal roles (possibly empty).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplyPortals'
+        '401': { $ref: '#/components/responses/Unauthorized' }
 
   /auth/refresh:
     post:
@@ -2304,6 +2325,15 @@ components:
       required: [persona]
       properties:
         persona: { $ref: '#/components/schemas/Persona' }
+    ApplyPortals:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [leadership, reviewer, admin, jury, founder]
     HandoffRedeem:
       type: object
       required: [code]

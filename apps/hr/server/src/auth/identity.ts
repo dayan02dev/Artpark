@@ -113,6 +113,31 @@ export async function sendIdentityOtp(email: string): Promise<void> {
   }
 }
 
+const portalsSchema = z.object({ roles: z.array(z.string()) });
+
+/**
+ * The apply staff portals (leadership, reviewer, admin, jury, founder) a staff email can also open,
+ * from the identity API's key-protected `POST /auth/provision/portals`. `[]` when provisioning isn't
+ * configured or the identity API fails — the hiring portal then just offers no switch.
+ */
+export async function fetchApplyPortals(email: string): Promise<string[]> {
+  const provision = config.IDENTITY_PROVISION;
+  if (!provision.enabled) return [];
+  try {
+    const res = await fetch(`${provision.url}/auth/provision/portals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Provision-Key': provision.key },
+      body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`POST /auth/provision/portals answered ${res.status}`);
+    return portalsSchema.parse(await res.json()).roles;
+  } catch (err) {
+    logError('Apply portals lookup failed', err);
+    return [];
+  }
+}
+
 /** The identity issued (or found) for a staff email by `POST /auth/provision`. */
 export interface ProvisionedIdentity {
   id: string;

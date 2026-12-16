@@ -119,6 +119,18 @@ class UserMe(BaseModel):
     track: TrackValue | None = None
 
 
+class ProvisionPortalsRequest(BaseModel):
+    """Which apply staff portals an HR hiring-portal member can also open."""
+
+    email: EmailStr
+
+
+class ProvisionPortalsResponse(BaseModel):
+    # Staff portal roles only (leadership, reviewer, admin, jury, founder);
+    # empty when the email has no account or no staff role.
+    roles: list[str]
+
+
 class ProvisionResponse(BaseModel):
     id: str
     # False → the email already had an account; it is returned untouched.

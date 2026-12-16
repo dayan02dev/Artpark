@@ -39,6 +39,7 @@ export type HrLogin = Schemas['HrLogin'];
 export type HandoffRequest = Schemas['HandoffRequest'];
 export type HandoffCode = Schemas['HandoffCode'];
 export type HiringAccess = Schemas['HiringAccess'];
+export type ApplyPortals = Schemas['ApplyPortals'];
 export type HandoffRedeem = Schemas['HandoffRedeem'];
 export type HandoffSession = Schemas['HandoffSession'];
 
@@ -177,6 +178,7 @@ type AliasedSchemaNames =
   | 'HandoffRequest'
   | 'HandoffCode'
   | 'HiringAccess'
+  | 'ApplyPortals'
   | 'HandoffRedeem'
   | 'HandoffSession'
   | 'JobFamily'

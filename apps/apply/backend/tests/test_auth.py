@@ -227,6 +227,48 @@ def test_provision_weak_password_issues_account_without_it(client, monkeypatch):
     assert retry["app_metadata"] == {"password_set": False}
 
 
+def _portals_admin(profile_id, roles):
+    """Admin client answering the profiles lookup and the user_roles read."""
+    profiles = MagicMock(name="profiles")
+    profiles.select.return_value.eq.return_value.limit.return_value.execute.return_value = \
+        SimpleNamespace(data=[{"id": profile_id}] if profile_id else [])
+    user_roles = MagicMock(name="user_roles")
+    user_roles.select.return_value.eq.return_value.execute.return_value = \
+        SimpleNamespace(data=[{"role": r} for r in roles])
+    admin = MagicMock(name="admin-client")
+    admin.table.side_effect = lambda name: {"profiles": profiles, "user_roles": user_roles}[name]
+    return admin, user_roles
+
+
+def test_provision_portals_rejects_bad_key(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    res = client.post("/auth/provision/portals", json={"email": "hm@artpark.in"},
+                      headers={"X-Provision-Key": "wrong-key"})
+    assert res.status_code == 403
+
+
+def test_provision_portals_lists_staff_roles_only(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin, user_roles = _portals_admin("uid-1", ["applicant", "admin", "leadership", "mentor"])
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision/portals", json={"email": "HM@artpark.in"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"roles": ["leadership", "admin"]}
+    user_roles.select.return_value.eq.assert_called_with("user_id", "uid-1")
+
+
+def test_provision_portals_unknown_email_has_none(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin, user_roles = _portals_admin(None, [])
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision/portals", json={"email": "nobody@artpark.in"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"roles": []}
+    user_roles.select.assert_not_called()
+
+
 def test_request_otp_invalid_email(client):
     """Malformed email → 422 (pydantic EmailStr rejects)."""
     res = client.post("/auth/request-otp", json={"email": "not-an-email"})
