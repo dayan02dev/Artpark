@@ -60,6 +60,8 @@ describe('runMigrations', () => {
       '016_user_tir_entity.sql',
       '017_tir_overview.sql',
       '018_role_is_demo.sql',
+      '019_custom_questions.sql',
+      '020_auth_user_link.sql',
     ]);
     expect(second).toEqual([]);
     db.close();
@@ -92,6 +94,8 @@ describe('runMigrations', () => {
       '016_user_tir_entity.sql',
       '017_tir_overview.sql',
       '018_role_is_demo.sql',
+      '019_custom_questions.sql',
+      '020_auth_user_link.sql',
     ]);
     db.close();
   });
@@ -210,6 +214,8 @@ describe('runMigrations', () => {
       '016_user_tir_entity.sql',
       '017_tir_overview.sql',
       '018_role_is_demo.sql',
+      '019_custom_questions.sql',
+      '020_auth_user_link.sql',
     ]);
     expect(tableNames(db)).toEqual(EXPECTED_TABLES);
     db.close();

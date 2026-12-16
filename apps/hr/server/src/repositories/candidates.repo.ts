@@ -1,5 +1,5 @@
 /**
- * candidates repository. Parameterized SQL only (invariant #10). Covers OTP sign-in (1.A.1) plus the
+ * candidates repository. Parameterized SQL only (invariant #10). Covers sign-in resolution plus the
  * per-step draft / go-live CRUD (1.A.3). SQL for hide-from lives here too so invariant #6 (hide_from
  * enforced on EVERY candidate read) is a single reusable clause every pool/search query composes.
  */
@@ -16,6 +16,7 @@ export interface CandidateRow {
   profile_json: string;
   job_families_json: string;
   hide_from_json: string;
+  auth_user_id: string | null; // the linked ARTPARK identity (migration 020); null until first sign-in
   created_at: string;
   updated_at: string;
 }
@@ -38,6 +39,21 @@ export function hideFromClause(alias = 'c'): string {
 export function findCandidateByEmail(db: Db, email: string): CandidateRow | undefined {
   return db.prepare(`SELECT * FROM candidates WHERE email = ?`).get(email) as
     CandidateRow | undefined;
+}
+
+/** Find the candidate linked to an ARTPARK identity (Supabase `auth.users.id`), or undefined. */
+export function findCandidateByAuthUserId(db: Db, authUserId: string): CandidateRow | undefined {
+  return db.prepare(`SELECT * FROM candidates WHERE auth_user_id = ?`).get(authUserId) as
+    CandidateRow | undefined;
+}
+
+/** Link a candidate to an ARTPARK identity (replacing any previous link). */
+export function setCandidateAuthUserId(db: Db, id: string, authUserId: string): void {
+  db.prepare(`UPDATE candidates SET auth_user_id = ?, updated_at = ? WHERE id = ?`).run(
+    authUserId,
+    nowIso(),
+    id,
+  );
 }
 
 /** Find a candidate by id, or undefined. Used for the self-scoped `/candidates/me` reads/writes. */
@@ -254,18 +270,28 @@ export function candidateIdsAppliedToOwnerRoles(db: Db, ownerUserId: string): Se
 }
 
 /**
- * Create a minimal draft candidate keyed by email (established at first OTP sign-in). The
- * `profile_json` is a valid-but-empty `CandidateProfile` skeleton the wizard (1.A.3) fills in.
- * Returns the new row.
+ * Create a minimal draft candidate keyed by email (established at first sign-in, linked to the
+ * signing-in identity when `authUserId` is given). The `profile_json` is a valid-but-empty
+ * `CandidateProfile` skeleton the wizard (1.A.3) fills in. Returns the new row.
  */
-export function createCandidateShell(db: Db, params: { email: string }): CandidateRow {
+export function createCandidateShell(
+  db: Db,
+  params: { email: string; authUserId?: string },
+): CandidateRow {
   const id = newId('c');
   const now = nowIso();
   const profileJson = JSON.stringify({ id, status: 'draft', email: params.email });
   db.prepare(
     `INSERT INTO candidates
-       (id, email, status, consent, profile_json, job_families_json, hide_from_json, created_at, updated_at)
-     VALUES (@id, @email, 'draft', 0, @profile_json, '[]', '[]', @now, @now)`,
-  ).run({ id, email: params.email, profile_json: profileJson, now });
+       (id, email, status, consent, profile_json, job_families_json, hide_from_json, auth_user_id,
+        created_at, updated_at)
+     VALUES (@id, @email, 'draft', 0, @profile_json, '[]', '[]', @auth_user_id, @now, @now)`,
+  ).run({
+    id,
+    email: params.email,
+    profile_json: profileJson,
+    auth_user_id: params.authUserId ?? null,
+    now,
+  });
   return db.prepare(`SELECT * FROM candidates WHERE id = ?`).get(id) as CandidateRow;
 }

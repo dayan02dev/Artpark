@@ -86,7 +86,7 @@ describe('candidates API', () => {
     ctx = makeTestContext();
     app = ctx.app;
     db = ctx.db;
-    // The OTP flow mints a shell before the wizard; mirror that so `/me` has a row for the subject.
+    // First sign-in mints a shell before the wizard; mirror that so `/me` has a row for the subject.
     db.prepare(
       `INSERT INTO candidates (id, email, status, consent, profile_json, job_families_json, hide_from_json, created_at, updated_at)
        VALUES (@id, @email, 'draft', 0, '{"id":"${CID}","status":"draft"}', '[]', '[]', @now, @now)`,

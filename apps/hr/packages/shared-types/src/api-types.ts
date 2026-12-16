@@ -34,9 +34,14 @@ export type Principal = Schemas['Principal'];
 export type AuthSession = Schemas['AuthSession'];
 export type OtpRequest = Schemas['OtpRequest'];
 export type OtpRequestResult = Schemas['OtpRequestResult'];
-export type OtpVerify = Schemas['OtpVerify'];
+export type SessionExchange = Schemas['SessionExchange'];
 export type HrLogin = Schemas['HrLogin'];
-export type GoogleSignIn = Schemas['GoogleSignIn'];
+export type HandoffRequest = Schemas['HandoffRequest'];
+export type HandoffCode = Schemas['HandoffCode'];
+export type HiringAccess = Schemas['HiringAccess'];
+export type ApplyPortals = Schemas['ApplyPortals'];
+export type HandoffRedeem = Schemas['HandoffRedeem'];
+export type HandoffSession = Schemas['HandoffSession'];
 
 // ── taxonomy & role enums ──
 export type JobFamily = Schemas['JobFamily'];
@@ -50,6 +55,11 @@ export type SalaryBand = Schemas['SalaryBand'];
 
 // ── roles ──
 export type RoleJD = Schemas['RoleJD'];
+export type CustomQuestionType = Schemas['CustomQuestionType'];
+export type CustomQuestion = Schemas['CustomQuestion'];
+export type CustomQuestionInput = Schemas['CustomQuestionInput'];
+export type CustomAnswer = Schemas['CustomAnswer'];
+export type CustomAnswerInput = Schemas['CustomAnswerInput'];
 export type Role = Schemas['Role'];
 export type RoleCreate = Schemas['RoleCreate'];
 export type RoleUpdate = Schemas['RoleUpdate'];
@@ -141,6 +151,12 @@ export type Health = Schemas['Health'];
 export type DashboardStats = Schemas['DashboardStats'];
 export type FunnelStageCount = Schemas['FunnelStageCount'];
 export type FunnelAnalytics = Schemas['FunnelAnalytics'];
+export type TirSummaryItem = Schemas['TirSummaryItem'];
+export type StageCounts = Schemas['StageCounts'];
+export type PipelineCompanyRow = Schemas['PipelineCompanyRow'];
+export type PipelineSummary = Schemas['PipelineSummary'];
+export type TimelineBucket = Schemas['TimelineBucket'];
+export type ApplicationsTimeline = Schemas['ApplicationsTimeline'];
 export type OutboxMessage = Schemas['OutboxMessage'];
 
 /**
@@ -157,9 +173,14 @@ type AliasedSchemaNames =
   | 'AuthSession'
   | 'OtpRequest'
   | 'OtpRequestResult'
-  | 'OtpVerify'
+  | 'SessionExchange'
   | 'HrLogin'
-  | 'GoogleSignIn'
+  | 'HandoffRequest'
+  | 'HandoffCode'
+  | 'HiringAccess'
+  | 'ApplyPortals'
+  | 'HandoffRedeem'
+  | 'HandoffSession'
   | 'JobFamily'
   | 'SubFamily'
   | 'WorkMode'
@@ -169,6 +190,11 @@ type AliasedSchemaNames =
   | 'Allocation'
   | 'SalaryBand'
   | 'RoleJD'
+  | 'CustomQuestionType'
+  | 'CustomQuestion'
+  | 'CustomQuestionInput'
+  | 'CustomAnswer'
+  | 'CustomAnswerInput'
   | 'Role'
   | 'RoleCreate'
   | 'RoleUpdate'
@@ -242,6 +268,12 @@ type AliasedSchemaNames =
   | 'DashboardStats'
   | 'FunnelStageCount'
   | 'FunnelAnalytics'
+  | 'TirSummaryItem'
+  | 'StageCounts'
+  | 'PipelineCompanyRow'
+  | 'PipelineSummary'
+  | 'TimelineBucket'
+  | 'ApplicationsTimeline'
   | 'OutboxMessage';
 
 // If this errors, an alias above is missing (or a schema was renamed in the contract).

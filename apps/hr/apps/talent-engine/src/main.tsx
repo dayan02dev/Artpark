@@ -9,8 +9,8 @@ import { AuthProvider } from './auth/AuthContext';
 
 /**
  * Talent Engine entry. Talks to the real API (VITE_API_BASE_URL, default
- * http://localhost:4000/api/v1). The auth-OTP and public-roles endpoints are live on the server
- * (tasks 1.A.1 / 1.A.2), so there is no dev mock layer — `npm run dev` runs the API alongside.
+ * http://localhost:4000/api/v1) and signs in through the shared identity API (VITE_IDENTITY_API_URL,
+ * default http://localhost:8000). There is no dev mock layer — `npm run dev` runs the API alongside.
  */
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('#root not found');

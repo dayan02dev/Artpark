@@ -5,15 +5,26 @@ Engine), HR/People (internal Hiring Engine), and Finance (job-posting approval).
 [v8 prototypes](docs/prototypes/) are the UI spec; see [`CLAUDE.md`](CLAUDE.md) for scope,
 conventions and invariants, and [`MASTER_PLAN.md`](MASTER_PLAN.md) for the build plan.
 
-## Dev sign-in credentials (seeded)
+## Dev sign-in (ARTPARK single login)
 
-The hiring portal (:5174) sign-in offers an HR / Finance toggle; both use the same login. Candidates
-sign in on the talent app (:5173) via email OTP (the code is shown in the dev outbox).
+Both portals sign in with the shared ARTPARK identity — the AP_os API over Supabase Auth
+(`VITE_IDENTITY_API_URL`, default `http://localhost:8000`; its `FRONTEND_ORIGIN` must list both
+`http://localhost:5173` and `http://localhost:5174`). The first sign-in is "First time here? Email me
+a 6-digit code" → enter the code → create a password; after that, email + password. "Forgot
+password?" emails a code, then asks for a new password. The emails come from that identity project,
+not this repo's dev outbox.
 
-| Persona | Email                 | Password          | Portal                                            |
-| ------- | --------------------- | ----------------- | ------------------------------------------------- |
-| HR      | `sumangal@artpark.in` | `artpark-dev`     | Author roles, submit for approval, publish        |
-| Finance | `meera@artpark.in`    | `artpark-finance` | Review requisitions, approve/return, set the band |
+The careers app (:5173/careers/) admits any verified email (a first sign-in creates the candidate).
+The hiring portal (:5174) admits only staff issued in the backend (`create-admin-login.ts`,
+`create-tir-login.ts`), and their HR-issued password keeps working: the server checks the identity
+password, then the HR one, and issues the member's identity on that sign-in (set `IDENTITY_API_URL`
+and `HR_PROVISION_KEY`, matching the AP_os API's `HR_PROVISION_KEY`). Staff codes go through
+`POST /auth/hr/otp/request`, which only emails issued staff. Seeded:
+
+| Persona | Email                 | Dev password  | Portal                                         |
+| ------- | --------------------- | ------------- | ---------------------------------------------- |
+| HR      | `sumangal@artpark.in` | `artpark-dev` | Publish roles, run the pool and pipeline       |
+| TIR     | `nirav@artpark.in`    | `artpark-hm`  | The TIR portal: post roles, own-role data only |
 
 **Finance approval flow:** HR authors a role (optionally AI-drafts the JD from a prompt) → submits it
 with a proposed band → Finance reviews in their portal, can edit the JD + band, then approves or

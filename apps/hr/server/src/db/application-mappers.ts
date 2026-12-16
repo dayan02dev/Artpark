@@ -14,6 +14,7 @@ import type {
   PipelineStage,
   FitBreakdown,
   CandidateProfile,
+  CustomAnswer,
 } from '@artpark/shared-types';
 import type { ApplicationRow } from '../repositories/applications.repo.js';
 import type { CandidateRow } from '../repositories/candidates.repo.js';
@@ -23,6 +24,10 @@ import { rowToCandidateSummary } from './candidate-mappers.js';
 export function rowToApplication(row: ApplicationRow): Application {
   const fit = JSON.parse(row.fit_breakdown_json) as FitBreakdown;
   const profileSnapshot = JSON.parse(row.profile_snapshot_json) as CandidateProfile;
+  const customAnswers =
+    row.custom_answers_json && row.custom_answers_json !== ''
+      ? (JSON.parse(row.custom_answers_json) as CustomAnswer[])
+      : undefined;
   return {
     id: row.id,
     roleId: row.role_id,
@@ -36,6 +41,7 @@ export function rowToApplication(row: ApplicationRow): Application {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.why_message ? { whyMessage: row.why_message } : {}),
+    ...(customAnswers !== undefined ? { customAnswers } : {}),
   };
 }
 

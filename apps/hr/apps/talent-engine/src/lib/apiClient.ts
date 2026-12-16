@@ -1,4 +1,10 @@
-import { createClient, type ApiClient } from '@artpark/api-client';
+import {
+  DEFAULT_IDENTITY_API_URL,
+  createClient,
+  createIdentityClient,
+  type ApiClient,
+  type IdentityClient,
+} from '@artpark/api-client';
 import { clearSession, loadSession } from '../auth/session';
 
 /**
@@ -13,12 +19,14 @@ import { clearSession, loadSession } from '../auth/session';
 const baseUrl = import.meta.env['VITE_API_BASE_URL'] as string | undefined;
 
 /**
- * The TIR / HR hiring portal (a separate app). The careers pages link to it ("Hiring Login"). Defaults
- * to the hiring subdomain; override via VITE_HIRING_URL.
+ * The shared ARTPARK identity API (single login — the AP_os API over Supabase Auth). Candidates sign
+ * in there; SignIn then exchanges the Supabase access token at POST /auth/session for the careers
+ * session. Override via VITE_IDENTITY_API_URL (prod https://api.artpark.in).
  */
-export const HIRING_URL: string = (
-  (import.meta.env['VITE_HIRING_URL'] as string | undefined) ?? 'https://hiring.artpark.in'
-).replace(/\/+$/, '');
+export const IDENTITY_API_URL: string =
+  (import.meta.env['VITE_IDENTITY_API_URL'] as string | undefined) ?? DEFAULT_IDENTITY_API_URL;
+
+export const identity: IdentityClient = createIdentityClient({ baseUrl: IDENTITY_API_URL });
 
 export const api: ApiClient = createClient({
   ...(baseUrl ? { baseUrl } : {}),
@@ -28,8 +36,8 @@ export const api: ApiClient = createClient({
   // mock. This wrapper always uses the currently-installed fetch (real in the browser, MSW in tests).
   fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
   onUnauthorized: () => {
-    // Only a 401 on a request that actually carried a session is a real expiry. The expected 401
-    // from a wrong OTP during sign-in (no session yet) must NOT clear anything or re-render the app.
+    // Only a 401 on a request that actually carried a session is a real expiry. A 401 from a rejected
+    // sign-in exchange (no session yet) must NOT clear anything or re-render the app.
     if (!loadSession()) return;
     clearSession();
     // Notify same-tab listeners (the storage event only fires cross-tab).

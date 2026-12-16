@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/auth/candidate/otp/request": {
+    "/auth/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -14,19 +14,26 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Request a login OTP for a candidate email
-         * @description Sends a one-time code to the email via the mock mailer, which writes it to the dev
-         *     outbox (`GET /ops/outbox`). Always returns 200 for a well-formed email to avoid
-         *     account enumeration. Rate-limited server-side.
+         * Exchange an ARTPARK identity (Supabase) access token for a portal session
+         * @description Single login (contract 1.27.0). Every ARTPARK portal shares ONE identity: the Supabase Auth
+         *     project behind the ARTPARK identity API (`/auth/request-otp`, `/auth/verify-otp`,
+         *     `/auth/sign-in-password`, `/auth/set-password` on the AP_os API). The browser signs in there,
+         *     then posts the Supabase access token here. The server verifies the token with Supabase and
+         *     resolves the portal principal:
+         *       • `portal: careers` → the candidate linked to this identity (by `auth_user_id`, else by the
+         *         verified email, which links it). A first sign-in creates the candidate shell.
+         *       • `portal: hiring` → the staff `users` row linked the same way. No staff row (or a disabled
+         *         persona) → 403 `NO_PORTAL_ACCESS`; a hiring sign-in never creates staff.
+         *     503 when the identity provider is not configured or unreachable.
          */
-        post: operations["requestCandidateOtp"];
+        post: operations["exchangeSession"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/auth/candidate/otp/verify": {
+    "/auth/hr/otp/request": {
         parameters: {
             query?: never;
             header?: never;
@@ -36,10 +43,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Verify a candidate OTP and issue a token
-         * @description Exchanges a valid email + OTP code for a candidate JWT. Rate-limited server-side.
+         * Email a hiring-staff member a 6-digit sign-in code
+         * @description For backend-issued staff (HR, TIR hiring managers) signing in for the first time without a
+         *     password, or after forgetting it. The staff member's ARTPARK identity is issued first if it
+         *     doesn't exist yet, then the identity provider emails the code; the browser verifies it at the
+         *     identity API and finishes at `POST /auth/session` (or sets a password, then `POST
+         *     /auth/hr/login`). Always 200 for a well-formed email — no account enumeration; nothing is sent
+         *     to an email with no staff row. Rate-limited per IP + email.
          */
-        post: operations["verifyCandidateOtp"];
+        post: operations["requestStaffOtp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -56,8 +68,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * HR staff login (email + password)
-         * @description Authenticates an HR staff member and issues an `hr` JWT. Rate-limited server-side.
+         * Hiring-portal staff login (email + password)
+         * @description Signs in hiring-portal staff (HR, TIR hiring managers). The password is checked against the
+         *     member's ARTPARK identity first, then against the HR-issued password on the staff row, so
+         *     existing staff keep their password. An HR-password sign-in issues the member's identity with
+         *     that password copied in; once the identity password is the one in use, the HR-issued one is
+         *     dropped. The persona comes from the staff row. 403 `NO_PORTAL_ACCESS` when the identity
+         *     password is right but the account is not hiring staff. Rate-limited server-side.
          */
         post: operations["hrLogin"];
         delete?: never;
@@ -66,7 +83,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/google": {
+    "/auth/handoff": {
         parameters: {
             query?: never;
             header?: never;
@@ -76,10 +93,102 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sign in with Google (ID token)
-         * @description Verifies a Google ID token server-side and issues a JWT session. The verified email is mapped to a persona: a configured staff allowlist (or staff domain) yields an `hr` session bound to the existing staff `users` row; everyone else becomes a `candidate` (the shell is created on first sign-in, like OTP verify). Rate-limited. Returns 503 when Google sign-in is not configured on the server, 401 for an invalid/unverified token or a staff email with no user row.
+         * One-time code handing a signed-in hiring-staff identity to the hiring portal
+         * @description Called by the central ARTPARK sign-in page (apply.artpark.in) after it signs someone in at the
+         *     identity API. If the identity is hiring staff (resolved exactly like `POST /auth/session` with
+         *     `portal: hiring`), their hiring session is parked under a random, single-use code valid for 60
+         *     seconds, and the page sends the browser to `hiring.artpark.in/#handoff=<code>`. 403
+         *     `NO_PORTAL_ACCESS` (not audited) when the identity is not hiring staff.
          */
-        post: operations["googleSignIn"];
+        post: operations["createHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/handoff/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Whether a signed-in identity can enter the hiring portal
+         * @description Called by the apply portals' role switcher (apply.artpark.in) to decide whether to offer the
+         *     hiring portal. Resolves the identity exactly like `POST /auth/session` with `portal: hiring`,
+         *     but writes nothing: no identity link, no audit, no code. 403 `NO_PORTAL_ACCESS` when the
+         *     identity is not hiring staff.
+         */
+        post: operations["getHiringAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/handoff/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One-time hand-off code for an email + password the identity API refused
+         * @description The central sign-in page's fallback when the identity API refuses a password: it may be an
+         *     HR-issued staff password. Checked exactly like `POST /auth/hr/login` (which issues the member's
+         *     identity on the way); on success the hiring session is parked under a one-time code.
+         */
+        post: operations["createHandoffWithPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/handoff/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trade a one-time hand-off code for the hiring session
+         * @description Single use. 401 when the code is unknown, already used, or older than 60 seconds.
+         */
+        post: operations["redeemHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/apply-portals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Apply staff portals the signed-in hiring member can also open
+         * @description For the hiring portal's role switcher: the apply.artpark.in staff portals (leadership,
+         *     reviewer, admin, jury, founder) the member's ARTPARK identity holds a role for, asked of the
+         *     identity API server-to-server by email. Empty for candidates, and when the identity API
+         *     can't answer.
+         */
+        get: operations["getApplyPortals"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1257,6 +1366,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dashboard/tir-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-TIR rollup for the admin dashboard (contract 1.24.0)
+         * @description For every TIR who owns at least one role: roles posted, live roles, total applicants, and
+         *     matched (≥ threshold) applicants. ADMIN view — unscoped across all TIRs. HR-only.
+         */
+        get: operations["getTirSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dashboard/pipeline-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate pipeline-stage counts across all roles (contract 1.25.0)
+         * @description The CURRENT pipeline-stage breakdown across every role: total applications in each v1 stage
+         *     (applied / shortlisted / interviewing / hired / rejected), plus the same breakdown per TIR /
+         *     company (one row each). Powers the admin Pipeline "All roles" overview. ADMIN view — unscoped
+         *     across all TIRs. HR-only. These are LIVE stage counts (the current `stage` of each
+         *     application), not the time-windowed reach-counts of `/dashboard/funnel`.
+         */
+        get: operations["getPipelineSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dashboard/applications-timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Applications received per week over a trailing window (contract 1.25.0)
+         * @description Applications CREATED per ISO week over the last `weeks` weeks (derived from `audit_log`
+         *     `application.created` events), for the admin "Applications over time" trend chart. ADMIN view
+         *     — unscoped across all TIRs. HR-only.
+         */
+        get: operations["getApplicationsTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/outbox": {
         parameters: {
             query?: never;
@@ -1266,40 +1442,17 @@ export interface paths {
         };
         /**
          * Dev-only mock email outbox
-         * @description Returns the mock mailer's outbox (automated status emails + OTP metadata). Dev/demo only
+         * @description Returns the mock mailer's outbox (automated status emails). Dev/demo only
          *     — backs the FounderInbox viewer. Returns `404` when `NODE_ENV=production` (the route is
          *     not mounted in production).
          *
          *     SECURITY: `kind: 'otp'` messages are returned WITHOUT their `body` — the OTP plaintext is
-         *     never exposed here, even in dev, since this route is unauthenticated. To read the actual
-         *     code for the SignIn dev hint, use `GET /ops/dev/latest-otp` (also dev-only). Status emails
-         *     keep their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
+         *     never exposed here, even in dev, since this route is unauthenticated. `otp` rows are
+         *     historic: sign-in codes now come from the ARTPARK identity provider. Status emails keep
+         *     their `body` (not secrets). `body` is optional on `OutboxMessage`, so this is
          *     contract-legal.
          */
         get: operations["getOutbox"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ops/dev/latest-otp": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Dev-only latest OTP code for an email
-         * @description Returns the most recent OTP plaintext code sent to `email`, so the candidate SignIn screen
-         *     can surface it without a real inbox. DEV-ONLY: returns `404` when `NODE_ENV=production`
-         *     (the route is not reachable in production). This is the single seam through which the OTP
-         *     plaintext leaves the server; `/ops/outbox` redacts it. `404` when no OTP exists for `email`.
-         */
-        get: operations["getLatestOtp"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1442,22 +1595,43 @@ export interface components {
         };
         OtpRequestResult: {
             sent: boolean;
-            /** @description Present only in dev — how to find the code (the outbox), never the code. */
-            devHint?: string;
         };
-        OtpVerify: {
-            /** Format: email */
-            email: string;
-            code: string;
+        SessionExchange: {
+            /** @description The Supabase access token from the ARTPARK identity API sign-in. */
+            accessToken: string;
+            /**
+             * @description Which portal the session is for (decides candidate vs staff resolution).
+             * @enum {string}
+             */
+            portal: "careers" | "hiring";
         };
         HrLogin: {
             /** Format: email */
             email: string;
             password: string;
         };
-        /** @description The Google ID token (JWT) obtained by the browser from Google Identity Services. */
-        GoogleSignIn: {
-            idToken: string;
+        HandoffRequest: {
+            /** @description The Supabase access token from the identity API sign-in. */
+            accessToken: string;
+        };
+        HandoffCode: {
+            /** @description Single-use; valid for 60 seconds. */
+            code: string;
+            expiresAt: components["schemas"]["Timestamp"];
+        };
+        HiringAccess: {
+            persona: components["schemas"]["Persona"];
+        };
+        ApplyPortals: {
+            roles: ("leadership" | "reviewer" | "admin" | "jury" | "founder")[];
+        };
+        HandoffRedeem: {
+            code: string;
+        };
+        HandoffSession: {
+            session: components["schemas"]["AuthSession"];
+            /** Format: email */
+            email: string;
         };
         /**
          * @description WTW job family — the exact set from the v8 hiring file (`JOB_FAMILIES`). These are frozen
@@ -1524,6 +1698,60 @@ export interface components {
             /** @description Nice-to-have bullets (optional). */
             nice?: string[];
         };
+        /**
+         * @description The answer format of a TIR-authored custom application question (contract 1.26.0).
+         *     `short_text`/`long_text` are free text; `yes_no` is a boolean choice; `single_choice` picks one
+         *     of `options`; `multi_select` picks any number of `options`.
+         * @enum {string}
+         */
+        CustomQuestionType: "short_text" | "long_text" | "yes_no" | "single_choice" | "multi_select";
+        /**
+         * @description One custom application question a TIR attaches to a role (contract 1.26.0). Candidates answer
+         *     these when applying on the careers page; a `required` question blocks submission if left blank.
+         *     `id` is server-assigned and stable across edits. `options` is present only for the choice types.
+         */
+        CustomQuestion: {
+            /** @description Server-assigned stable id. */
+            id: string;
+            /** @description The question text shown to the candidate. */
+            label: string;
+            type: components["schemas"]["CustomQuestionType"];
+            /** @description When true */
+            required: boolean;
+            /** @description The selectable options — required for `single_choice`/`multi_select`, absent/ignored otherwise. */
+            options?: string[];
+        };
+        /**
+         * @description A custom question as authored by the TIR (contract 1.26.0). Like CustomQuestion but `id` is
+         *     OPTIONAL — the server assigns one to a new question and preserves an existing id when present,
+         *     so edits keep stable ids (and the candidate answers that reference them).
+         */
+        CustomQuestionInput: {
+            id?: string;
+            label: string;
+            type: components["schemas"]["CustomQuestionType"];
+            /** @default false */
+            required: boolean;
+            options?: string[];
+        };
+        /**
+         * @description A candidate's answer to one custom question, snapshotted at apply time (contract 1.26.0). The
+         *     question `label`/`type` are copied in so the TIR always sees the exact question that was asked,
+         *     even if the role's questions are later edited or removed. `answer` is a string for text/yes_no/
+         *     single_choice, or a string array for multi_select.
+         */
+        CustomAnswer: {
+            questionId: string;
+            label: string;
+            type: components["schemas"]["CustomQuestionType"];
+            /** @description A string (text/yes_no/single_choice) or an array of strings (multi_select). */
+            answer: string | string[];
+        };
+        /** @description A candidate's answer submitted at apply time (contract 1.26.0); the server snapshots the question. */
+        CustomAnswerInput: {
+            questionId: string;
+            answer: string | string[];
+        };
         /** @description Full role (HR view). */
         Role: {
             id: components["schemas"]["Id"];
@@ -1549,7 +1777,22 @@ export interface components {
              *     role so they know which company they're applying to. Absent for roles with no TIR owner.
              */
             tirOverview?: string;
+            /**
+             * @description The user id of the TIR who posted this role (contract 1.24.0), or null for an HR-admin-owned
+             *     role. Admin-facing: lets HR see which TIR a role belongs to. Derived from created_by.
+             */
+            ownerId?: string | null;
+            /**
+             * @description Display name of the TIR who posted this role (contract 1.24.0), joined from the owner's user
+             *     account; null for an HR-admin-owned role. Admin-facing ("Posted by").
+             */
+            ownerName?: string | null;
             jd?: components["schemas"]["RoleJD"];
+            /**
+             * @description TIR-authored custom application questions (contract 1.26.0). Candidates answer these when
+             *     applying; required ones block submission. Echoed on PublicRole so the careers page renders them.
+             */
+            customQuestions?: components["schemas"]["CustomQuestion"][];
             /**
              * @description Must-have skills for the role (FIT v3 skills dimension — required-weighted). HR may auto-draft
              *     these from the JD bullets (LLM) and edits/confirms before publish. Added in contract 1.5.0.
@@ -1598,6 +1841,8 @@ export interface components {
             jobFamily: components["schemas"]["JobFamily"];
             subFamily?: components["schemas"]["SubFamily"];
             jd?: components["schemas"]["RoleJD"];
+            /** @description TIR-authored custom application questions (contract 1.26.0). */
+            customQuestions?: components["schemas"]["CustomQuestionInput"][];
             requiredSkills?: string[];
             niceToHaveSkills?: string[];
             salaryBand?: components["schemas"]["SalaryBand"];
@@ -1613,6 +1858,8 @@ export interface components {
             jobFamily?: components["schemas"]["JobFamily"];
             subFamily?: components["schemas"]["SubFamily"];
             jd?: components["schemas"]["RoleJD"];
+            /** @description TIR-authored custom application questions (contract 1.26.0). */
+            customQuestions?: components["schemas"]["CustomQuestionInput"][];
             requiredSkills?: string[];
             niceToHaveSkills?: string[];
             salaryBand?: components["schemas"]["SalaryBand"];
@@ -1703,6 +1950,11 @@ export interface components {
             /** @description A demo/sample role (contract 1.23.0). Shown on the careers site for demonstration, but not applyable — the candidate UI disables Apply and shows a "Demo role" badge. Absent/false for a normal role. */
             isDemo?: boolean;
             jd?: components["schemas"]["RoleJD"];
+            /**
+             * @description TIR-authored custom application questions (contract 1.26.0) the candidate must answer when
+             *     applying on the careers page; required ones block submission.
+             */
+            customQuestions?: components["schemas"]["CustomQuestion"][];
             postedAt?: components["schemas"]["Timestamp"];
         };
         /**
@@ -2433,6 +2685,12 @@ export interface components {
             stage?: components["schemas"]["PipelineStage"];
             /** @description Optional candidate note ("why you applied"). */
             whyMessage?: string;
+            /**
+             * @description The candidate's answers to the role's custom questions, snapshotted at apply time (contract
+             *     1.26.0) — each carries the question label + type so HR/the TIR always sees the exact question.
+             *     Absent for a role with no custom questions (or an application made before the feature).
+             */
+            customAnswers?: components["schemas"]["CustomAnswer"][];
             fit: components["schemas"]["FitBreakdown"];
             /** @description FIT config version stamped at create time (matches `fit.version`). */
             scoringVersion: string;
@@ -2473,6 +2731,12 @@ export interface components {
         ApplicationCreate: {
             roleId: components["schemas"]["Id"];
             whyMessage?: string;
+            /**
+             * @description The candidate's answers to the role's custom questions (contract 1.26.0). The server
+             *     validates them against the role's questions — every required question must be answered
+             *     (else 422) — and snapshots the question label/type onto the stored answer.
+             */
+            customAnswers?: components["schemas"]["CustomAnswerInput"][];
         };
         ApplicationDecision: {
             /**
@@ -2619,6 +2883,59 @@ export interface components {
             /** @description Median create→hired days over the window; null before any hire. */
             medianTimeToHireDays: number | null;
         };
+        /** @description One TIR's rollup for the admin dashboard "By TIR" table (contract 1.24.0). */
+        TirSummaryItem: {
+            ownerId: string;
+            ownerName: string;
+            /** @description The TIR's company label, or null. */
+            tirEntity?: string | null;
+            totalRoles: number;
+            liveRoles: number;
+            totalApplications: number;
+            matchedApplications: number;
+        };
+        /** @description Count of applications currently in each v1 pipeline stage. All fields present (0 when empty), so a consumer never has to guess a missing stage. */
+        StageCounts: {
+            applied: number;
+            shortlisted: number;
+            interviewing: number;
+            hired: number;
+            rejected: number;
+            /** @description Sum across all five stages. */
+            total: number;
+        };
+        /** @description One TIR / company's current pipeline-stage breakdown (admin Pipeline overview, 1.25.0). */
+        PipelineCompanyRow: {
+            ownerId: string;
+            ownerName: string;
+            /** @description The TIR's company label, or null. */
+            tirEntity?: string | null;
+            /** @description A role owned by this TIR to open when the admin clicks the row (the owner's most-recent role). Null only if the owner somehow has no role. */
+            roleId: string | null;
+            counts: components["schemas"]["StageCounts"];
+        };
+        /** @description Aggregate CURRENT pipeline-stage counts across all roles, plus a per-company breakdown. Backs the admin Pipeline "All roles" overview (contract 1.25.0). HR-only, unscoped. */
+        PipelineSummary: {
+            totals: components["schemas"]["StageCounts"];
+            /** @description One row per TIR who owns at least one role, busiest first. */
+            companies: components["schemas"]["PipelineCompanyRow"][];
+        };
+        /** @description Applications created in one ISO week (admin "Applications over time" chart, 1.25.0). */
+        TimelineBucket: {
+            /**
+             * Format: date
+             * @description The Monday (ISO week start) of the bucket, YYYY-MM-DD.
+             */
+            weekStart: string;
+            /** @description Applications created that week. */
+            count: number;
+        };
+        /** @description Applications received per week over a trailing window, oldest bucket first (contract 1.25.0). */
+        ApplicationsTimeline: {
+            /** @description Number of weekly buckets returned. */
+            weeks: number;
+            buckets: components["schemas"]["TimelineBucket"][];
+        };
         /** @description A mock-mailer message (OTP or automated status email), for the dev outbox viewer. */
         OutboxMessage: {
             id: components["schemas"]["Id"];
@@ -2702,7 +3019,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description A configured-optional feature is not available (e.g. Google sign-in not configured). */
+        /** @description A configured-optional feature is not available (e.g. the identity provider is not configured). */
         ServiceUnavailable: {
             headers: {
                 [name: string]: unknown;
@@ -2725,7 +3042,36 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    requestCandidateOtp: {
+    exchangeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionExchange"];
+            };
+        };
+        responses: {
+            /** @description Portal session issued for the resolved principal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    requestStaffOtp: {
         parameters: {
             query?: never;
             header?: never;
@@ -2738,7 +3084,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description OTP dispatched (code is in the dev outbox). */
+            /** @description Handled (a code was sent if the email belongs to hiring staff). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2749,33 +3095,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             429: components["responses"]["TooManyRequests"];
-        };
-    };
-    verifyCandidateOtp: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OtpVerify"];
-            };
-        };
-        responses: {
-            /** @description Token issued for the candidate principal. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthSession"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     hrLogin: {
@@ -2802,10 +3122,11 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
         };
     };
-    googleSignIn: {
+    createHandoff: {
         parameters: {
             query?: never;
             header?: never;
@@ -2814,23 +3135,129 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GoogleSignIn"];
+                "application/json": components["schemas"]["HandoffRequest"];
             };
         };
         responses: {
-            /** @description Token issued for the resolved principal (candidate or staff). */
+            /** @description Hand-off code issued. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthSession"];
+                    "application/json": components["schemas"]["HandoffCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getHiringAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description The identity has hiring access, as this persona. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiringAccess"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createHandoffWithPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HrLogin"];
+            };
+        };
+        responses: {
+            /** @description Hand-off code issued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    redeemHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRedeem"];
+            };
+        };
+        responses: {
+            /** @description The parked hiring session and the email it was signed in with. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffSession"];
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getApplyPortals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The portal roles (possibly empty). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyPortals"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     refreshToken: {
@@ -4348,6 +4775,75 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getTirSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per TIR. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TirSummaryItem"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getPipelineSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Totals + per-company stage breakdown. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getApplicationsTimeline: {
+        parameters: {
+            query?: {
+                /** @description How many trailing weeks to return (default 10, newest last). */
+                weeks?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One bucket per week, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationsTimeline"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getOutbox: {
         parameters: {
             query?: never;
@@ -4369,41 +4865,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Not available in production (route disabled when NODE_ENV=production). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getLatestOtp: {
-        parameters: {
-            query: {
-                email: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The latest OTP code for the email. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The plaintext one-time code (4–8 digits). */
-                        code: string;
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            /** @description No OTP for that email, or not available in production. */
             404: {
                 headers: {
                     [name: string]: unknown;

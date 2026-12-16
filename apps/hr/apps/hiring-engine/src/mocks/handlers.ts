@@ -6,7 +6,8 @@
  * In TESTS there is no server, so a contract-faithful set (incl. `/dashboard/*`) backs the components.
  *
  *   - `testStatsHandlers` → `/dashboard/stats` + `/dashboard/funnel`. TEST-ONLY (dev uses the real server).
- *   - `testHandlers`      → auth + roles + public roles. TEST-ONLY.
+ *   - `testHandlers`      → sign-in (`/auth/hr/*` + `/auth/session` + `/auth/handoff/redeem` + the
+ *                           shared identity API) + roles + public roles. TEST-ONLY.
  *   - `handlers`          → testStatsHandlers + testHandlers (the node server for Vitest).
  *
  * The dev browser worker was removed in 3.A.2 (the real server owns every endpoint; dev hits :4000).
@@ -19,20 +20,25 @@ import type {
   RoleCreate,
   RoleTransition,
   PublishRequest,
+  AuthSession,
+  HandoffRedeem,
+  SessionExchange,
   HrLogin,
+  OtpRequest,
   ApplicationWithCandidate,
   ApplicationDecision,
   RoleApprovalRound,
   RoleSubmitRequest,
   CandidateComment,
 } from '@artpark/shared-types';
+import { IDENTITY_API_URL } from '../lib/apiClient.js';
 import { initialRoles } from './roleData.js';
 import { initialApplications, initialSuggestedMatches } from './applicationData.js';
 
-// Seed HR credentials (mirrors server/src/db/seed-data/users.ts + HR_DEV_PASSWORD). Used by the
-// TEST-ONLY auth handler (dev hits the real /auth/hr/login).
-const HR_EMAIL = 'sumangal@artpark.in';
-const HR_PASSWORD = 'artpark-dev';
+// Seed staff (mirrors server/src/db/seed-data/users.ts). HR and the TIR already have passwords;
+// NEW_TIR_EMAIL is staff who has never signed in (no identity account yet).
+export const HR_EMAIL = 'sumangal@artpark.in';
+export const HR_PASSWORD = 'Sumangal#2026';
 const HR_CAPABILITIES = [
   'view_roles',
   'edit_role',
@@ -44,9 +50,13 @@ const HR_CAPABILITIES = [
   'manage_pipeline',
   'view_fit_config',
 ];
-// Seed hiring-manager credentials (CS3; mirrors seed-data/users.ts + HM_DEV_PASSWORD).
-const HM_EMAIL = 'nirav@artpark.in';
-const HM_PASSWORD = 'artpark-hm';
+// Seed hiring manager (CS3; mirrors seed-data/users.ts).
+export const HM_EMAIL = 'nirav@artpark.in';
+export const HM_PASSWORD = 'Nirav#2026';
+export const NEW_TIR_EMAIL = 'asha.rao@artpark.in';
+// A careers candidate: the same shared identity, but no staff row — the hiring portal refuses it.
+export const CANDIDATE_EMAIL = 'priya@example.com';
+export const CANDIDATE_PASSWORD = 'Priya#2026';
 // A TIR now runs a FULL HR-equivalent portal (data isolation does the scoping server-side), so the
 // token carries the whole capability set — mirrors the server CAN map.
 const HM_CAPABILITIES = [
@@ -67,6 +77,72 @@ const HM_CAPABILITIES = [
 // Absolute base — matches the api-client's absolute base URL (see src/lib/apiClient.ts).
 const BASE = 'http://localhost:4000/api/v1';
 
+/** The hiring session issued per staff email (server: the linked users row). */
+const STAFF_SESSIONS: Readonly<Record<string, AuthSession>> = {
+  [HR_EMAIL]: {
+    token: 'mock-hr-jwt',
+    expiresAt: '2026-07-16T00:00:00.000Z',
+    principal: { persona: 'hr', userId: 'u_hr', capabilities: HR_CAPABILITIES },
+  },
+  [HM_EMAIL]: {
+    token: 'mock-hm-jwt',
+    expiresAt: '2026-07-16T00:00:00.000Z',
+    principal: { persona: 'hiring_manager', userId: 'u_hm', capabilities: HM_CAPABILITIES },
+  },
+  [NEW_TIR_EMAIL]: {
+    token: 'mock-tir-jwt',
+    expiresAt: '2026-07-16T00:00:00.000Z',
+    principal: { persona: 'hiring_manager', userId: 'u_tir_new', capabilities: HM_CAPABILITIES },
+  },
+};
+
+/**
+ * The account passwords behind single login (AP_os over Supabase Auth): email → password (null =
+ * never set). `POST /auth/hr/login` checks them — the server also accepts the HR-issued password, but
+ * the mock keeps one password per account. OTP_CODE verifies any email at the identity API and creates
+ * the account without a password. As in Supabase, setting a password revokes every access token issued
+ * before it, so exchanging a pre-set-password token gets a 401 from `/auth/session`; the new password
+ * then signs in at `/auth/hr/login`. Reset with the mock DB.
+ */
+const OTP_CODE = '123456';
+const initialIdentities = (): Map<string, string | null> =>
+  new Map([
+    [HR_EMAIL, HR_PASSWORD],
+    [HM_EMAIL, HM_PASSWORD],
+    [CANDIDATE_EMAIL, CANDIDATE_PASSWORD],
+  ]);
+let identityPasswords = initialIdentities();
+let liveAccessTokens = new Map<string, string>(); // access token → account email
+let tokenSeq = 0;
+/** Every `POST /auth/hr/login` body, in order (tests assert which password signed in). */
+let hrLogins: HrLogin[] = [];
+
+/**
+ * The one-time code the central sign-in page parks HR's hiring session under (`/#handoff=<code>`).
+ * Single use, like the server's: a second `POST /auth/handoff/redeem` gets the expired-link 401.
+ */
+export const HR_HANDOFF_CODE = 'mock-handoff-hr';
+const initialHandoffs = (): Map<string, string> => new Map([[HR_HANDOFF_CODE, HR_EMAIL]]);
+let pendingHandoffs = initialHandoffs(); // code → staff email
+
+/** A verify-otp response for `email`, registering its access token as live. */
+function issueTokens(email: string) {
+  tokenSeq += 1;
+  const accessToken = `sb-access-${tokenSeq}`;
+  liveAccessTokens.set(accessToken, email);
+  return {
+    access_token: accessToken,
+    refresh_token: `sb-refresh-${tokenSeq}`,
+    user: { id: `sb_${email}`, email },
+  };
+}
+
+/** The account behind the request's live bearer token, if any. */
+function bearerEmail(request: Request): string | undefined {
+  const token = request.headers.get('Authorization')?.replace(/^Bearer /, '');
+  return token ? liveAccessTokens.get(token) : undefined;
+}
+
 /** In-memory role + application + approval stores for the TEST handlers, reset via `resetMockDb()`. */
 let roles: Role[] = initialRoles();
 let applications: ApplicationWithCandidate[] = initialApplications();
@@ -80,6 +156,10 @@ let mockInterviewSettings = { schedulingUrl: '', message: '' };
 const mockMarketing = new Map<string, Record<string, unknown>>();
 
 export function resetMockDb(): void {
+  identityPasswords = initialIdentities();
+  liveAccessTokens = new Map();
+  hrLogins = [];
+  pendingHandoffs = initialHandoffs();
   roles = initialRoles();
   applications = initialApplications();
   approvals = [];
@@ -92,6 +172,11 @@ export function resetMockDb(): void {
 /** Seed a finance approval round (test convenience). */
 export function seedApprovalRound(round: RoleApprovalRound): void {
   approvals = [...approvals, round];
+}
+
+/** Snapshot the `POST /auth/hr/login` attempts so far (tests assert against this). */
+export function mockHrLogins(): readonly HrLogin[] {
+  return hrLogins;
 }
 
 /** Snapshot the current mock roles (tests assert against this). */
@@ -119,6 +204,14 @@ function nextId(): string {
 
 function envelope(code: string, message: string, status: number) {
   return HttpResponse.json({ error: { code, message } }, { status });
+}
+
+const NO_HIRING_ACCESS =
+  "This account doesn't have access to the hiring portal. Ask ARTPARK HR to add you.";
+
+/** Contract `format: email` check for the `/auth/hr/*` bodies. */
+function isEmail(value: unknown): value is string {
+  return typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
@@ -161,26 +254,99 @@ export const testStatsHandlers = [
   ),
 ];
 
-/** Auth + roles + public roles — TEST-ONLY (dev talks to the real server). */
+/** Sign-in + roles + public roles — TEST-ONLY (dev talks to the real servers). */
 export const testHandlers = [
-  // ── POST /auth/hr/login (staff: HR or finance — persona from the user record) ──
+  // ── GET /auth/apply-portals — the apply staff portals for the role switcher (none by default) ──
+  http.get(`${BASE}/auth/apply-portals`, () => HttpResponse.json({ roles: [] })),
+
+  // ── POST /auth/hr/login — staff email + password → the hiring session of its staff row ──
   http.post(`${BASE}/auth/hr/login`, async ({ request }) => {
-    const { email, password } = (await request.json()) as HrLogin;
-    if (email === HR_EMAIL && password === HR_PASSWORD) {
-      return HttpResponse.json({
-        token: 'mock-hr-jwt',
-        expiresAt: '2026-07-16T00:00:00.000Z',
-        principal: { persona: 'hr', userId: 'u_hr', capabilities: HR_CAPABILITIES },
-      });
+    const { email, password } = (await request.json()) as Partial<HrLogin>;
+    if (!isEmail(email) || typeof password !== 'string' || password === '') {
+      return envelope('VALIDATION_ERROR', 'A valid email and password are required.', 400);
     }
-    if (email === HM_EMAIL && password === HM_PASSWORD) {
-      return HttpResponse.json({
-        token: 'mock-hm-jwt',
-        expiresAt: '2026-07-16T00:00:00.000Z',
-        principal: { persona: 'hiring_manager', userId: 'u_hm', capabilities: HM_CAPABILITIES },
-      });
+    hrLogins = [...hrLogins, { email, password }];
+    const account = email.trim().toLowerCase();
+    const stored = identityPasswords.get(account);
+    if (!stored || stored !== password) {
+      return envelope('UNAUTHORIZED', 'Invalid email or password', 401);
     }
-    return envelope('UNAUTHORIZED', 'invalid credentials', 401);
+    const session = STAFF_SESSIONS[account];
+    return session
+      ? HttpResponse.json(session)
+      : envelope('NO_PORTAL_ACCESS', NO_HIRING_ACCESS, 403);
+  }),
+
+  // ── POST /auth/hr/otp/request — always "sent" (the server emails issued staff only) ──
+  http.post(`${BASE}/auth/hr/otp/request`, async ({ request }) => {
+    const { email } = (await request.json()) as Partial<OtpRequest>;
+    if (!isEmail(email)) return envelope('VALIDATION_ERROR', 'A valid email is required.', 400);
+    return HttpResponse.json({ sent: true });
+  }),
+
+  // ── the shared identity API ──
+  http.post(`${IDENTITY_API_URL}/auth/verify-otp`, async ({ request }) => {
+    const { email, token } = (await request.json()) as { email?: unknown; token?: unknown };
+    if (typeof email !== 'string' || token !== OTP_CODE) {
+      return envelope('otp_invalid', 'Invalid or expired OTP.', 401);
+    }
+    if (!identityPasswords.has(email)) identityPasswords.set(email, null);
+    return HttpResponse.json(issueTokens(email));
+  }),
+
+  http.get(`${IDENTITY_API_URL}/auth/me`, ({ request }) => {
+    const email = bearerEmail(request);
+    if (!email) return HttpResponse.json({ detail: 'Invalid or expired token' }, { status: 401 });
+    return HttpResponse.json({
+      id: `sb_${email}`,
+      email,
+      password_set: identityPasswords.get(email) != null,
+    });
+  }),
+
+  http.post(`${IDENTITY_API_URL}/auth/set-password`, async ({ request }) => {
+    const email = bearerEmail(request);
+    if (!email) return HttpResponse.json({ detail: 'Invalid or expired token' }, { status: 401 });
+    const { password } = (await request.json()) as { password?: unknown };
+    if (typeof password !== 'string') {
+      return HttpResponse.json(
+        { detail: [{ loc: ['body', 'password'], msg: 'Field required' }] },
+        { status: 422 },
+      );
+    }
+    identityPasswords.set(email, password);
+    for (const [token, owner] of liveAccessTokens) {
+      if (owner === email) liveAccessTokens.delete(token);
+    }
+    return HttpResponse.json({ ok: true, message: 'Password updated.' });
+  }),
+
+  // ── POST /auth/session — a live identity token → the hiring session of its staff row ──
+  http.post(`${BASE}/auth/session`, async ({ request }) => {
+    const { accessToken, portal } = (await request.json()) as SessionExchange;
+    if (portal !== 'hiring')
+      return envelope('VALIDATION_ERROR', 'portal must be hiring here.', 400);
+    const email = liveAccessTokens.get(accessToken);
+    if (!email) return envelope('UNAUTHORIZED', 'Invalid or expired sign-in', 401);
+    const session = STAFF_SESSIONS[email];
+    return session
+      ? HttpResponse.json(session)
+      : envelope('NO_PORTAL_ACCESS', NO_HIRING_ACCESS, 403);
+  }),
+
+  // ── POST /auth/handoff/redeem — a one-time code from the central sign-in page → its session ──
+  http.post(`${BASE}/auth/handoff/redeem`, async ({ request }) => {
+    const { code } = (await request.json()) as Partial<HandoffRedeem>;
+    if (typeof code !== 'string' || code === '') {
+      return envelope('VALIDATION_ERROR', 'A code is required.', 400);
+    }
+    const email = pendingHandoffs.get(code);
+    pendingHandoffs.delete(code);
+    const session = email ? STAFF_SESSIONS[email] : undefined;
+    if (!email || !session) {
+      return envelope('UNAUTHORIZED', 'This sign-in link has expired. Please sign in again.', 401);
+    }
+    return HttpResponse.json({ session, email });
   }),
 
   // ── GET /roles (HR list, optional ?status=) ──

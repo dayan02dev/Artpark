@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { I_ChevD } from './icons';
 import { useAuth } from '../auth/AuthContext';
-import { HIRING_URL } from '../lib/apiClient';
 
 /* Ported from the v8 prototype Header (ARTPARK_Talent_Engine_Demo_v8.html, lines 537–622). The v8
    nav is presentational — only "Careers" (→ Browse), "Create your profile" (→ Sign in), the logo,
@@ -150,14 +149,6 @@ export function Header(): JSX.Element {
               My applications
             </Link>
           )}
-          {/* TIR / HR entry to the hiring portal (a separate app). De-emphasised (staff, not candidates). */}
-          <a
-            href={HIRING_URL}
-            className="hidden sm:inline hover:opacity-70 transition font-semibold text-[13px]"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Hiring Login
-          </a>
           {!isSignedIn && (
             <button
               type="button"

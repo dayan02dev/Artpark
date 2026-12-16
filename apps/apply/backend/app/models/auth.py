@@ -10,6 +10,13 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 # Track values match the CHECK constraint on profiles.track.
 TrackValue = Literal["tir", "sip"]
 
+# The other ARTPARK portal whose applicants sign up through this identity API
+# (single login, Phase 1). Their accounts live in this Supabase project; their
+# portal data lives in the HR service, which exchanges our access token for
+# its own session. Hiring staff never self-sign-up: the HR service issues
+# their accounts through POST /auth/provision.
+PortalApp = Literal["careers"]
+
 
 # ─── Request bodies ─────────────────────────────────────────────
 
@@ -20,6 +27,22 @@ class OTPRequest(BaseModel):
     # handle_new_user() trigger to populate profiles.track. For existing
     # users this field is ignored — track is locked once set.
     track: TrackValue | None = None
+    # Set by the careers portal. Its sign-ups are not applications, so the
+    # TIR/VIP intake gates don't apply: the account is always creatable.
+    # Stamped into user_metadata.signup_app on first signup; `track` is ignored.
+    app: PortalApp | None = None
+
+
+class ProvisionRequest(BaseModel):
+    """Backend-issued identity for an HR hiring-portal staff account.
+
+    `password` is the staff member's existing HR password, copied in on their
+    first single-login sign-in so it keeps working. Omitted → the account is
+    created without a password (email-code sign-in only until they set one).
+    """
+
+    email: EmailStr
+    password: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class OTPVerify(BaseModel):
@@ -94,6 +117,26 @@ class UserMe(BaseModel):
     roles: list[str] = []
     active_role: str | None = None
     track: TrackValue | None = None
+
+
+class ProvisionPortalsRequest(BaseModel):
+    """Which apply staff portals an HR hiring-portal member can also open."""
+
+    email: EmailStr
+
+
+class ProvisionPortalsResponse(BaseModel):
+    # Staff portal roles only (leadership, reviewer, admin, jury, founder);
+    # empty when the email has no account or no staff role.
+    roles: list[str]
+
+
+class ProvisionResponse(BaseModel):
+    id: str
+    # False → the email already had an account; it is returned untouched.
+    created: bool
+    # True only when a new account was created WITH the supplied password.
+    password_copied: bool
 
 
 class SimpleOK(BaseModel):

@@ -7,11 +7,27 @@
  * roles + dashboard endpoints are unmerged (tasks 1.A.2 / 3.A.2), MSW answers these requests — see
  * `src/mocks/`. When the real server lands, point `VITE_API_BASE_URL` at it (or the Vite proxy).
  */
-import { createClient, type ApiClient } from '@artpark/api-client';
+import {
+  DEFAULT_IDENTITY_API_URL,
+  createClient,
+  createIdentityClient,
+  type ApiClient,
+  type IdentityClient,
+} from '@artpark/api-client';
 
 /** The absolute API base URL. Kept in sync with the MSW handler base in `src/mocks/handlers.ts`. */
 export const API_BASE_URL: string =
   (import.meta.env?.['VITE_API_BASE_URL'] as string | undefined) ?? 'http://localhost:4000/api/v1';
+
+/**
+ * The shared ARTPARK identity API (single login — the AP_os API over Supabase Auth). Staff sign in
+ * there; SignIn then exchanges the Supabase access token at `POST /auth/session` for the hiring
+ * session. Override via `VITE_IDENTITY_API_URL` (prod `https://api.artpark.in`).
+ */
+export const IDENTITY_API_URL: string =
+  (import.meta.env?.['VITE_IDENTITY_API_URL'] as string | undefined) ?? DEFAULT_IDENTITY_API_URL;
+
+export const identityClient: IdentityClient = createIdentityClient({ baseUrl: IDENTITY_API_URL });
 
 /**
  * The public careers site (talent engine) origin — where candidates view/apply to a published role.
@@ -19,7 +35,16 @@ export const API_BASE_URL: string =
  * those into a full, shareable link against this origin. Override via `VITE_CAREERS_BASE_URL`.
  */
 export const CAREERS_BASE_URL: string = (
-  (import.meta.env?.['VITE_CAREERS_BASE_URL'] as string | undefined) ?? 'https://www.artpark.in/careers'
+  (import.meta.env?.['VITE_CAREERS_BASE_URL'] as string | undefined) ??
+  'https://www.artpark.in/careers'
+).replace(/\/+$/, '');
+
+/**
+ * The ARTPARK apply site (AP_os) — its staff portals (leadership, reviewer, admin, founder) are where
+ * the role switcher sends a member who also holds an apply role. Override via `VITE_APPLY_URL`.
+ */
+export const APPLY_BASE_URL: string = (
+  (import.meta.env?.['VITE_APPLY_URL'] as string | undefined) ?? 'https://apply.artpark.in'
 ).replace(/\/+$/, '');
 
 /** The careers host without the scheme, for compact labels (e.g. "www.artpark.in/careers"). */

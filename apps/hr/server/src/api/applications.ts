@@ -32,10 +32,19 @@ export const applicationsRouter: Router = Router();
 
 // Authenticated apply-with-profile body (contract ApplicationCreate). The candidateId is NEVER taken
 // from the body — it is the token subject.
+const customAnswerInput = z
+  .object({
+    questionId: z.string().min(1),
+    // A string (text/yes_no/single_choice) or an array of strings (multi_select).
+    answer: z.union([z.string(), z.array(z.string())]),
+  })
+  .strict();
+
 const applicationCreateSchema = z
   .object({
     roleId: z.string().min(1),
     whyMessage: z.string().optional(),
+    customAnswers: z.array(customAnswerInput).max(15).optional(),
   })
   .strict();
 
@@ -92,6 +101,7 @@ applicationsRouter.post(
     const application: Application = createApplication(db(req), candidateId(req), {
       roleId: input.roleId,
       ...(input.whyMessage ? { whyMessage: input.whyMessage } : {}),
+      ...(input.customAnswers ? { customAnswers: input.customAnswers } : {}),
     });
     res.status(201).json(application);
   },

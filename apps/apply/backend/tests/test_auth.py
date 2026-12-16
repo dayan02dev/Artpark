@@ -121,6 +121,154 @@ def test_request_otp_tir_open_creates_account(client, mock_supabase, monkeypatch
     assert call_args["options"]["should_create_user"] is True
 
 
+def test_request_otp_careers_ignores_closed_intake(client, mock_supabase, monkeypatch):
+    """Careers sign-ins share this identity but aren't applications: they
+    still create accounts while both TIR and VIP intake are closed, and the
+    portal is stamped into user_metadata instead of a track."""
+    anon, _admin = mock_supabase
+    anon.auth.sign_in_with_otp.return_value = MagicMock()
+    monkeypatch.setattr(auth_mod.settings, "tir_submissions_closed", True)
+    monkeypatch.setattr(auth_mod.settings, "sip_submissions_closed", True)
+
+    res = client.post(
+        "/auth/request-otp", json={"email": "cand@example.com", "app": "careers"}
+    )
+
+    assert res.status_code == 200
+    call_args = anon.auth.sign_in_with_otp.call_args[0][0]
+    assert call_args["options"]["should_create_user"] is True
+    assert call_args["options"]["data"] == {"signup_app": "careers"}
+
+
+@pytest.mark.parametrize("app_name", ["hiring", "website"])
+def test_request_otp_non_signup_app_rejected(client, mock_supabase, app_name):
+    """Only careers applicants self-sign-up; hiring staff are issued by the
+    backend (POST /auth/provision), so `app: hiring` is not a signup door."""
+    res = client.post(
+        "/auth/request-otp", json={"email": "cand@example.com", "app": app_name}
+    )
+    assert res.status_code == 422
+    mock_supabase[0].auth.sign_in_with_otp.assert_not_called()
+
+
+# ─── Provision (HR hiring-portal staff) ────────────────────────────
+
+_KEY = "k" * 40
+
+
+def _profiles_admin(existing_id=None):
+    admin = MagicMock(name="admin-client")
+    admin.table.return_value.select.return_value.eq.return_value.limit.return_value \
+        .execute.return_value = SimpleNamespace(data=[{"id": existing_id}] if existing_id else [])
+    admin.auth.admin.create_user.return_value = SimpleNamespace(user=SimpleNamespace(id="new-uid"))
+    return admin
+
+
+def test_provision_disabled_without_key(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", "")
+    res = client.post("/auth/provision", json={"email": "hr@artpark.in"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 503
+
+
+@pytest.mark.parametrize("sent", [None, "wrong-key"])
+def test_provision_rejects_bad_key(client, monkeypatch, sent):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin = _profiles_admin()
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    headers = {"X-Provision-Key": sent} if sent else {}
+    res = client.post("/auth/provision", json={"email": "hr@artpark.in"}, headers=headers)
+    assert res.status_code == 403
+    admin.auth.admin.create_user.assert_not_called()
+
+
+def test_provision_existing_account_is_untouched(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin = _profiles_admin(existing_id="old-uid")
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision", json={"email": "HR@artpark.in", "password": "Old#Pass1"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"id": "old-uid", "created": False, "password_copied": False}
+    admin.auth.admin.create_user.assert_not_called()
+    admin.auth.admin.update_user_by_id.assert_not_called()
+
+
+def test_provision_creates_with_password(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin = _profiles_admin()
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision", json={"email": "HR@artpark.in", "password": "Old#Pass1"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"id": "new-uid", "created": True, "password_copied": True}
+    attrs = admin.auth.admin.create_user.call_args[0][0]
+    assert attrs["email"] == "hr@artpark.in"
+    assert attrs["password"] == "Old#Pass1"
+    assert attrs["email_confirm"] is True
+    assert attrs["app_metadata"] == {"password_set": True}
+    assert attrs["user_metadata"] == {"signup_app": "hiring"}
+
+
+def test_provision_weak_password_issues_account_without_it(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin = _profiles_admin()
+    admin.auth.admin.create_user.side_effect = [
+        Exception("Password should contain at least one character of each: ..."),
+        SimpleNamespace(user=SimpleNamespace(id="new-uid")),
+    ]
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision", json={"email": "tir@artpark.in", "password": "tir123"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"id": "new-uid", "created": True, "password_copied": False}
+    retry = admin.auth.admin.create_user.call_args_list[1][0][0]
+    assert "password" not in retry
+    assert retry["app_metadata"] == {"password_set": False}
+
+
+def _portals_admin(profile_id, roles):
+    """Admin client answering the profiles lookup and the user_roles read."""
+    profiles = MagicMock(name="profiles")
+    profiles.select.return_value.eq.return_value.limit.return_value.execute.return_value = \
+        SimpleNamespace(data=[{"id": profile_id}] if profile_id else [])
+    user_roles = MagicMock(name="user_roles")
+    user_roles.select.return_value.eq.return_value.execute.return_value = \
+        SimpleNamespace(data=[{"role": r} for r in roles])
+    admin = MagicMock(name="admin-client")
+    admin.table.side_effect = lambda name: {"profiles": profiles, "user_roles": user_roles}[name]
+    return admin, user_roles
+
+
+def test_provision_portals_rejects_bad_key(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    res = client.post("/auth/provision/portals", json={"email": "hm@artpark.in"},
+                      headers={"X-Provision-Key": "wrong-key"})
+    assert res.status_code == 403
+
+
+def test_provision_portals_lists_staff_roles_only(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin, user_roles = _portals_admin("uid-1", ["applicant", "admin", "leadership", "mentor"])
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision/portals", json={"email": "HM@artpark.in"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"roles": ["leadership", "admin"]}
+    user_roles.select.return_value.eq.assert_called_with("user_id", "uid-1")
+
+
+def test_provision_portals_unknown_email_has_none(client, monkeypatch):
+    monkeypatch.setattr(auth_mod.settings, "hr_provision_key", _KEY)
+    admin, user_roles = _portals_admin(None, [])
+    monkeypatch.setattr(auth_mod, "get_admin_client", lambda: admin)
+    res = client.post("/auth/provision/portals", json={"email": "nobody@artpark.in"},
+                      headers={"X-Provision-Key": _KEY})
+    assert res.status_code == 200
+    assert res.json() == {"roles": []}
+    user_roles.select.assert_not_called()
+
+
 def test_request_otp_invalid_email(client):
     """Malformed email → 422 (pydantic EmailStr rejects)."""
     res = client.post("/auth/request-otp", json={"email": "not-an-email"})

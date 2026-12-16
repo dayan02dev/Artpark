@@ -5,7 +5,7 @@
  * duplication that lived inline in the applications service (the two `application_confirm` variants,
  * the two decision variants) and gives the ops runbook a single file to review before a copy change.
  *
- * HARD RULE: a body carries NO secrets — no CTC, no FIT internals, no OTP (OTP copy lives with auth),
+ * HARD RULE: a body carries NO secrets — no CTC, no FIT internals, no sign-in codes or credentials,
  * nothing beyond the role title and friendly next-steps. The outbox is a dev/demo inbox; treat every
  * body as candidate-visible.
  */

@@ -8,7 +8,29 @@
 export { createClient } from './client.js';
 export type { ApiClient, CreateClientOptions } from './client.js';
 
-export { DEFAULT_API_BASE_URL, CLIENT_SCORING_VERSION } from './constants.js';
+export {
+  DEFAULT_API_BASE_URL,
+  DEFAULT_IDENTITY_API_URL,
+  CLIENT_SCORING_VERSION,
+} from './constants.js';
+
+// Single login: the shared ARTPARK identity API (sign-in happens there; the token is then exchanged
+// at `POST /auth/session` for a portal session).
+export {
+  createIdentityClient,
+  PASSWORD_RULES,
+  checkPasswordRules,
+  isPasswordValid,
+} from './identity.js';
+export type {
+  CreateIdentityClientOptions,
+  IdentityApp,
+  IdentityClient,
+  IdentityTokens,
+  PasswordRule,
+  PasswordRuleCheck,
+  PasswordRuleId,
+} from './identity.js';
 
 // Note: `ok`/`err`/`networkErr` are internal result constructors — deliberately NOT exported (the
 // names are too generic for a public surface). Consumers branch on `result.ok` and use the guards.

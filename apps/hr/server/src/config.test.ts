@@ -37,6 +37,8 @@ describe('config (env validation)', () => {
     JWT_SECRET: undefined,
     DATABASE_PATH: undefined,
     CORS_ORIGINS: undefined,
+    SUPABASE_URL: undefined,
+    SUPABASE_ANON_KEY: undefined,
   };
   beforeEach(() => {
     vi.resetModules();
@@ -65,14 +67,36 @@ describe('config (env validation)', () => {
       SMTP_USER: '',
       SMTP_PASS: '',
       SMTP_FROM: '',
-      GOOGLE_CLIENT_ID: '',
-      STAFF_GOOGLE_EMAILS: '',
-      STAFF_GOOGLE_DOMAIN: '',
+      SUPABASE_URL: '',
+      SUPABASE_ANON_KEY: '',
     });
     expect(config.OPENROUTER_API_KEY).toBeUndefined();
     expect(config.SMTP.enabled).toBe(false);
-    expect(config.GOOGLE.enabled).toBe(false);
-    expect(config.GOOGLE.staffEmails).toEqual([]);
+    expect(config.SUPABASE.enabled).toBe(false);
+  });
+
+  it('enables single login only when BOTH Supabase settings are set, trimming the URL trailing slash', async () => {
+    const config = await loadFreshConfig({
+      ...clean,
+      SUPABASE_URL: 'https://project.supabase.co/',
+      SUPABASE_ANON_KEY: 'anon-key',
+    });
+    expect(config.SUPABASE).toEqual({
+      enabled: true,
+      url: 'https://project.supabase.co',
+      anonKey: 'anon-key',
+    });
+
+    const urlOnly = await loadFreshConfig({
+      ...clean,
+      SUPABASE_URL: 'https://project.supabase.co',
+    });
+    expect(urlOnly.SUPABASE.enabled).toBe(false);
+  });
+
+  it('rejects a malformed SUPABASE_URL (fails fast instead of 503-ing every sign-in)', async () => {
+    const err = await loadExpectingThrow({ ...clean, SUPABASE_URL: 'project.supabase.co' });
+    expect(err.message).toMatch(/SUPABASE_URL/);
   });
 
   it('coerces PORT from a string to a positive integer', async () => {

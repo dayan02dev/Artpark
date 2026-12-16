@@ -80,11 +80,17 @@ describe('operation registry drift guard (client ↔ contract)', () => {
     // flow; the HM now submits straight to HR — submit + the history read remain).
     // 64 = 63 + generateJdFromDocument (1.21.0 — the TIR uploads a JD doc instead of the prompt).
     // 65 = 64 + deleteRole (1.23.0 — permanent role delete alongside the reversible close).
-    expect(contractOps.length).toBe(65);
+    // 68 = 65 + getTirSummary (1.24.0) + getPipelineSummary + getApplicationsTimeline (1.25.0).
+    // 66 = 68 − candidate OTP request/verify − googleSignIn − getLatestOtp + exchangeSession +
+    //      requestStaffOtp (1.27.0 — single login).
+    // 69 = 66 + createHandoff + createHandoffWithPassword + redeemHandoff (1.28.0).
+    // 70 = 69 + getHiringAccess (1.29.0).
+    // 71 = 70 + getApplyPortals (1.30.0).
+    expect(contractOps.length).toBe(71);
     expect(new Set(contractOps.map((o) => o.operationId)).size).toBe(contractOps.length);
     const stubCount = contractOps.filter((o) => V1_1_SUFFIX.test(o.operationId)).length;
     expect(stubCount).toBe(5);
-    expect(contractOps.length - stubCount).toBe(60); // +deleteRole (1.23.0)
+    expect(contractOps.length - stubCount).toBe(66); // apply portals for the switcher (1.30.0)
   });
 
   it('covers every v1 (non-stub) contract operation with the same method + path', () => {

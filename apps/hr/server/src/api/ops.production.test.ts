@@ -1,6 +1,6 @@
 /**
- * Production guard for the dev-only ops surface. `GET /ops/outbox` exposes OTP codes + email bodies,
- * so it MUST NOT be reachable when NODE_ENV=production (contract's `x-env: dev-only`). The route
+ * Production guard for the dev-only ops surface. `GET /ops/outbox` exposes email bodies (and historic
+ * OTP rows), so it MUST NOT be reachable when NODE_ENV=production (contract's `x-env: dev-only`). The route
  * reads `config.isProduction` at request time, so we mock the config module to production for this
  * whole file. It lives in its own file because vi.mock is file-scoped — mocking production in the
  * main auth suite would poison every other test's environment.
@@ -44,24 +44,6 @@ describe('GET /ops/outbox in production (dev-only guard)', () => {
     // The response must not carry the outbox payload.
     expect(JSON.stringify(res.body)).not.toContain('424242');
     expect(JSON.stringify(res.body)).not.toContain('leak@example.com');
-  });
-
-  it('GET /ops/dev/latest-otp is 404 in production (no code leaks via the dev seam)', async () => {
-    const { insertOutbox } = await import('../repositories/outbox.repo.js');
-    insertOutbox(ctx.db, {
-      toEmail: 'leak@example.com',
-      subject: 'Your ARTPARK sign-in code',
-      body: 'Your one-time sign-in code is 424242.',
-      kind: 'otp',
-    });
-
-    const res = await request(ctx.app)
-      .get(`${BASE}/ops/dev/latest-otp`)
-      .query({ email: 'leak@example.com' });
-    expect(res.status).toBe(404);
-    expect((res.body as { error: { code: string } }).error.code).toBe('NOT_FOUND');
-    // The plaintext code must not leak in the production 404 response.
-    expect(JSON.stringify(res.body)).not.toContain('424242');
   });
 
   it('POST /ops/dev/redrive-ai-scoring is 404 in production (ops mutation surface is dev-only)', async () => {

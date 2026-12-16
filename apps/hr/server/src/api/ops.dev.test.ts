@@ -1,20 +1,14 @@
 /**
- * Dev-mode ops surface. Two guarantees, both in the default (non-production) environment:
- *   1. `GET /ops/outbox` REDACTS OTP plaintext — `kind:'otp'` rows come back with no `body`, so an
- *      unauthenticated reader can never scrape a live code from the listing.
- *   2. `GET /ops/dev/latest-otp?email=` returns the plaintext code (the SignIn dev hint's source),
- *      404s for an unknown email, and 400s on a malformed query.
- * The production 404 guards for both routes live in ops.production.test.ts (vi.mock is file-scoped).
+ * Dev-mode ops surface, in the default (non-production) environment: `GET /ops/outbox` lists the
+ * mock mailer's messages newest-first in the contract shape and REDACTS (historic) OTP plaintext —
+ * `kind:'otp'` rows come back with no `body`, so an unauthenticated reader can never scrape a code —
+ * and the redrive recovery hatch works. The production 404 guards live in ops.production.test.ts
+ * (vi.mock is file-scoped).
  */
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OutboxMessage } from '@artpark/shared-types';
-import {
-  makeTestContext,
-  body,
-  type ErrorBody,
-  type TestContext,
-} from '../test-support/harness.js';
+import { makeTestContext, body, type TestContext } from '../test-support/harness.js';
 import { insertOutbox } from '../repositories/outbox.repo.js';
 
 const BASE = '/api/v1';
@@ -28,7 +22,36 @@ describe('dev ops surface', () => {
     ctx.db.close();
   });
 
-  describe('GET /ops/outbox (dev) redacts OTP bodies', () => {
+  describe('GET /ops/outbox (dev)', () => {
+    it('lists messages newest-first with the contract shape', async () => {
+      insertOutbox(ctx.db, {
+        toEmail: 'old@example.com',
+        subject: 'Application received',
+        body: 'Thanks for applying.',
+        kind: 'application_confirm',
+      });
+      ctx.db.prepare("UPDATE outbox SET created_at = '2000-01-01T00:00:00.000Z'").run();
+      insertOutbox(ctx.db, {
+        toEmail: 'new@example.com',
+        subject: 'You have been shortlisted',
+        body: 'Good news.',
+        kind: 'shortlisted',
+      });
+
+      const res = await request(ctx.app).get(`${BASE}/ops/outbox`);
+      expect(res.status).toBe(200);
+      const msgs = body<OutboxMessage[]>(res);
+      expect(msgs.map((m) => m.to)).toEqual(['new@example.com', 'old@example.com']);
+      expect(msgs[0]).toMatchObject({
+        to: 'new@example.com',
+        subject: 'You have been shortlisted',
+        kind: 'shortlisted',
+        body: 'Good news.',
+      });
+      expect(msgs[0]?.id).toBeTruthy();
+      expect(msgs[0]?.createdAt).toBeTruthy();
+    });
+
     it('omits the body of an OTP message but keeps status-email bodies', async () => {
       insertOutbox(ctx.db, {
         toEmail: 'otp@example.com',
@@ -56,64 +79,6 @@ describe('dev ops surface', () => {
       // A non-secret status email keeps its body.
       const confirm = msgs.find((m) => m.kind === 'application_confirm');
       expect(confirm?.body).toContain('we have your application');
-    });
-  });
-
-  describe('GET /ops/dev/latest-otp', () => {
-    it('returns the plaintext code for the most recent OTP to an email (case-insensitive)', async () => {
-      insertOutbox(ctx.db, {
-        toEmail: 'user@example.com',
-        subject: 'Your ARTPARK sign-in code',
-        body: 'Your one-time sign-in code is 111111. It expires in 10 minutes.',
-        kind: 'otp',
-      });
-      insertOutbox(ctx.db, {
-        toEmail: 'user@example.com',
-        subject: 'Your ARTPARK sign-in code',
-        body: 'Your one-time sign-in code is 222222. It expires in 10 minutes.',
-        kind: 'otp',
-      });
-
-      const res = await request(ctx.app)
-        .get(`${BASE}/ops/dev/latest-otp`)
-        .query({ email: 'USER@example.com' });
-      expect(res.status).toBe(200);
-      expect(body<{ code: string }>(res).code).toBe('222222');
-    });
-
-    it('reads the code the OTP request flow actually generated (end-to-end)', async () => {
-      const reqRes = await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/request`)
-        .send({ email: 'flow@example.com' });
-      expect(reqRes.status).toBe(200);
-
-      const otpRes = await request(ctx.app)
-        .get(`${BASE}/ops/dev/latest-otp`)
-        .query({ email: 'flow@example.com' });
-      expect(otpRes.status).toBe(200);
-      const code = body<{ code: string }>(otpRes).code;
-      expect(code).toMatch(/^\d{6}$/);
-
-      // And that code verifies → a real session (proves the SignIn dev-hint path works).
-      const verify = await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'flow@example.com', code });
-      expect(verify.status).toBe(200);
-    });
-
-    it('404s when no OTP exists for the email', async () => {
-      const res = await request(ctx.app)
-        .get(`${BASE}/ops/dev/latest-otp`)
-        .query({ email: 'nobody@example.com' });
-      expect(res.status).toBe(404);
-      expect(body<ErrorBody>(res).error.code).toBe('NOT_FOUND');
-    });
-
-    it('400s on a malformed email query', async () => {
-      const res = await request(ctx.app)
-        .get(`${BASE}/ops/dev/latest-otp`)
-        .query({ email: 'not-an-email' });
-      expect(res.status).toBe(400);
     });
   });
 

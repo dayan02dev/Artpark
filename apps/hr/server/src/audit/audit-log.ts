@@ -11,7 +11,7 @@ import { newId, nowIso } from '../db/ids.js';
 import type { Persona } from '../auth/principal.js';
 
 export interface AuditEntry {
-  /** users.id / candidates.id, or null for anonymous (e.g. an unauthenticated OTP request). */
+  /** users.id / candidates.id, or null for anonymous (e.g. a refused sign-in with no account). */
   actorId?: string | null;
   /** The acting persona, if known. */
   persona?: Persona | null;

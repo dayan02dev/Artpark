@@ -6,7 +6,7 @@ import type { Db } from '../db/index.js';
 import { newId, nowIso } from '../db/ids.js';
 
 export type OutboxKind =
-  | 'otp'
+  | 'otp' // historic only: sign-in codes moved to the ARTPARK identity provider (single login)
   | 'application_confirm'
   | 'shortlisted'
   | 'rejection'
@@ -58,22 +58,4 @@ export function insertOutbox(
 /** All outbox messages, newest first. */
 export function listOutbox(db: Db): OutboxRow[] {
   return db.prepare(`SELECT * FROM outbox ORDER BY created_at DESC, id DESC`).all() as OutboxRow[];
-}
-
-/**
- * The most recent OTP message sent to `email` (case-insensitive), or undefined. Backs the DEV-ONLY
- * `/ops/dev/latest-otp` endpoint so the SignIn dev hint can surface the plaintext code WITHOUT
- * `/ops/outbox` leaking OTP bodies. Never call this from a production-reachable path.
- */
-export function latestOtpForEmail(db: Db, email: string): OutboxRow | undefined {
-  // Tie-break on rowid (monotonic insertion order) so two OTPs minted in the same millisecond still
-  // resolve to the truly-latest one — created_at alone (ms precision) and the random-UUID id can't.
-  return db
-    .prepare(
-      `SELECT * FROM outbox
-       WHERE kind = 'otp' AND lower(to_email) = lower(@email)
-       ORDER BY created_at DESC, rowid DESC
-       LIMIT 1`,
-    )
-    .get({ email }) as OutboxRow | undefined;
 }

@@ -40,7 +40,7 @@ export interface DraftCreateInput {
 }
 
 /**
- * Start (or complete) the candidate's draft after email verification. The OTP flow already minted a
+ * Start (or complete) the candidate's draft after email verification. First sign-in already minted a
  * shell row (status `draft`, consent 0); this records DPDP consent + any identity fields onto it.
  * `consent` MUST be true (400 otherwise). Idempotency: a row that already captured consent — i.e. a
  * draft already properly started, or a live profile — returns 409 (contract's "profile already

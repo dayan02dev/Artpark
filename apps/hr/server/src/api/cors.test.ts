@@ -34,7 +34,7 @@ describe('CORS (cross-origin browser access)', () => {
 
   it('answers the login preflight (OPTIONS) with allow-origin/methods/headers', async () => {
     const res = await request(ctx.app)
-      .options('/api/v1/auth/hr/login')
+      .options('/api/v1/auth/session')
       .set('Origin', HIRING_ORIGIN)
       .set('Access-Control-Request-Method', 'POST')
       .set('Access-Control-Request-Headers', 'content-type,authorization');

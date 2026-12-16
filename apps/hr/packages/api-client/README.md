@@ -76,6 +76,29 @@ const apps = await api.GET('/roles/{roleId}/applications', {
 if (apps.ok) apps.data.forEach((a) => render(a.candidate?.name, a.fit.score, a.fit.matched));
 ```
 
+## Single login — sign in through the shared identity API
+
+Both portals sign in against the ARTPARK identity API (the AP_os API over Supabase Auth), then
+exchange the Supabase access token for a portal session at `POST /auth/session`:
+
+```ts
+import { createClient, createIdentityClient } from '@artpark/api-client';
+
+const api = createClient();
+const identity = createIdentityClient({ baseUrl: import.meta.env.VITE_IDENTITY_API_URL }); // default http://localhost:8000
+
+const signedIn = await identity.signInWithPassword(email, password); // or requestOtp + verifyOtp
+if (!signedIn.ok) return showError(signedIn.error); // { code, message } — FastAPI shapes normalised
+const session = await api.POST('/auth/session', {
+  body: { accessToken: signedIn.data.accessToken, portal: 'careers' },
+});
+```
+
+First sign-in and "forgot password" use `requestOtp(email, app)` + `verifyOtp(email, code)`, then
+`setPassword(accessToken, password)` (`checkPasswordRules` / `isPasswordValid` mirror the Supabase
+policy). Setting a password revokes every session of the account — sign in again with the new
+password and exchange that token. Keep the Supabase tokens in memory only.
+
 ## Notes
 
 - **Errors**: `res.error` is the contract envelope's inner `{ code, message }`. A transport failure

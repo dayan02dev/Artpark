@@ -223,7 +223,7 @@ function candidateId(req: Request): string {
   return req.principal!.candidateId!;
 }
 
-// POST /candidates → 201 CandidateProfile (records consent on the OTP-minted shell)
+// POST /candidates → 201 CandidateProfile (records consent on the shell minted at first sign-in)
 candidatesRouter.post(
   '/candidates',
   authenticate,

@@ -16,10 +16,19 @@ import type {
   FunnelAnalytics,
   FunnelStageCount,
   PipelineStage,
+  TirSummaryItem,
+  PipelineSummary,
+  StageCounts,
+  ApplicationsTimeline,
 } from '@artpark/shared-types';
 import { activeMatchedThreshold } from './fit/index.js';
 import type { Db } from '../db/index.js';
-import { countLiveRoles } from '../repositories/roles.repo.js';
+import {
+  countLiveRoles,
+  tirSummary,
+  pipelineStageCountsByOwner,
+  latestRoleIdByOwner,
+} from '../repositories/roles.repo.js';
 import {
   countAllApplications,
   countMatchedApplications,
@@ -142,6 +151,125 @@ export function getDashboardStats(db: Db, ownerScope?: string): DashboardStats {
     totalApplications: countAllApplications(db, ownerScope),
     matchedApplications: countMatchedApplications(db, activeMatchedThreshold(), ownerScope),
     medianTimeToHireDays: medianDays(hireDurations),
+  };
+}
+
+/** Per-TIR rollup for the ADMIN dashboard "By TIR" table (unscoped — admin sees every TIR). */
+export function getTirSummary(db: Db): TirSummaryItem[] {
+  return tirSummary(db, activeMatchedThreshold()).map((r) => ({
+    ownerId: r.ownerId,
+    ownerName: r.ownerName,
+    tirEntity: r.tirEntity,
+    totalRoles: r.totalRoles,
+    liveRoles: r.liveRoles,
+    totalApplications: r.totalApplications,
+    matchedApplications: r.matchedApplications,
+  }));
+}
+
+/** An empty StageCounts (all zero) — the base every per-company bucket accumulates into. */
+function emptyStageCounts(): StageCounts {
+  return { applied: 0, shortlisted: 0, interviewing: 0, hired: 0, rejected: 0, total: 0 };
+}
+
+/** The five v1 stages this summary counts; any other stored stage value is ignored (defensive). */
+const SUMMARY_STAGES = new Set<keyof StageCounts>([
+  'applied',
+  'shortlisted',
+  'interviewing',
+  'hired',
+  'rejected',
+]);
+
+/**
+ * The aggregate CURRENT pipeline-stage breakdown across all roles + per TIR/company (admin Pipeline
+ * "All roles" overview, 1.25.0). Pivots the (owner, stage) rows into per-company StageCounts and sums
+ * the global totals. Each company carries a `roleId` to open on click (its most-recent role).
+ * Unscoped — the route gates it HR-only.
+ */
+export function getPipelineSummary(db: Db): PipelineSummary {
+  const rows = pipelineStageCountsByOwner(db);
+  const roleIdByOwner = latestRoleIdByOwner(db);
+
+  const totals = emptyStageCounts();
+  const byOwner = new Map<
+    string,
+    { ownerName: string; tirEntity: string | null; counts: StageCounts }
+  >();
+
+  for (const row of rows) {
+    const stage = row.stage as keyof StageCounts;
+    if (!SUMMARY_STAGES.has(stage)) continue; // ignore any non-v1 stage value
+    let entry = byOwner.get(row.ownerId);
+    if (!entry) {
+      entry = { ownerName: row.ownerName, tirEntity: row.tirEntity, counts: emptyStageCounts() };
+      byOwner.set(row.ownerId, entry);
+    }
+    entry.counts[stage] += row.n;
+    entry.counts.total += row.n;
+    totals[stage] += row.n;
+    totals.total += row.n;
+  }
+
+  const companies = [...byOwner.entries()]
+    .map(([ownerId, e]) => ({
+      ownerId,
+      ownerName: e.ownerName,
+      tirEntity: e.tirEntity,
+      roleId: roleIdByOwner.get(ownerId) ?? null,
+      counts: e.counts,
+    }))
+    .sort((a, b) => b.counts.total - a.counts.total || a.ownerName.localeCompare(b.ownerName));
+
+  return { totals, companies };
+}
+
+/** The Monday (UTC) that starts the ISO week containing `d`, as an ISO instant. */
+function weekStartUtc(d: Date): Date {
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const dow = utc.getUTCDay(); // 0=Sun..6=Sat
+  const backToMonday = (dow + 6) % 7; // Mon→0, Sun→6
+  utc.setUTCDate(utc.getUTCDate() - backToMonday);
+  return utc;
+}
+
+/** `YYYY-MM-DD` of a Date's UTC calendar day. */
+function isoDate(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Applications created per ISO week over the last `weeks` weeks (admin "Applications over time",
+ * 1.25.0). Buckets `application.created` audit rows by their week's Monday; returns a DENSE series
+ * (every week in the window, zeros included), oldest first. Unscoped — the route gates it HR-only.
+ */
+export function getApplicationsTimeline(db: Db, weeks: number): ApplicationsTimeline {
+  const now = new Date();
+  const thisMonday = weekStartUtc(now);
+  // The window starts (weeks-1) Mondays back, so the series has exactly `weeks` buckets incl. this week.
+  const firstMonday = new Date(thisMonday);
+  firstMonday.setUTCDate(firstMonday.getUTCDate() - 7 * (weeks - 1));
+
+  // Seed a zero bucket per week so the series is dense even with no applications in a week.
+  const buckets = new Map<string, number>();
+  const order: string[] = [];
+  for (let i = 0; i < weeks; i++) {
+    const m = new Date(firstMonday);
+    m.setUTCDate(m.getUTCDate() + 7 * i);
+    const key = isoDate(m);
+    buckets.set(key, 0);
+    order.push(key);
+  }
+
+  const rows = listApplicationAuditSince(db, ['application.created'], firstMonday.toISOString());
+  for (const row of rows) {
+    const key = isoDate(weekStartUtc(new Date(row.created_at)));
+    if (buckets.has(key)) buckets.set(key, (buckets.get(key) ?? 0) + 1);
+  }
+
+  return {
+    weeks,
+    buckets: order.map((weekStart) => ({ weekStart, count: buckets.get(weekStart) ?? 0 })),
   };
 }
 

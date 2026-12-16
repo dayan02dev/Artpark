@@ -1,17 +1,13 @@
 /**
  * Dev/ops routes. `GET /ops/outbox` exposes the mock mailer's outbox so the flow is demoable — it
- * backs the v8 FounderInbox viewer. Both routes are dev-only: they respond `404` when
+ * backs the v8 FounderInbox viewer. Every route here is dev-only: it responds `404` when
  * `NODE_ENV=production` (per the contract's `x-env: dev-only`), so nothing leaks in production.
  *
- * The outbox route is intentionally UNAUTHENTICATED (a candidate views their OTP before they hold a
- * token). To keep that open without leaking the credential, the OTP plaintext is REDACTED from the
- * response — `kind: 'otp'` messages carry no `body`. Status emails (application_confirm/shortlisted/
- * rejection) are not secrets and keep their body. `body` is optional in the contract
- * (`OutboxMessage`), so redaction is contract-legal.
- *
- * The SignIn dev hint needs the actual code, so `GET /ops/dev/latest-otp?email=` returns the latest
- * OTP plaintext for one email — but ONLY in dev (404 in production, same guard as the outbox). This
- * is the single dev-only seam the plaintext is exposed through; `/ops/outbox` never carries it.
+ * The outbox route is intentionally UNAUTHENTICATED. Sign-in codes are no longer sent from here
+ * (single login moved them to the ARTPARK identity provider), but historic `kind: 'otp'` rows still
+ * hold a code in their body, so those stay REDACTED — they carry no `body`. Status emails
+ * (application_confirm/shortlisted/rejection) are not secrets and keep their body. `body` is optional
+ * in the contract (`OutboxMessage`), so redaction is contract-legal.
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -19,14 +15,14 @@ import type { OutboxMessage } from '@artpark/shared-types';
 import { config } from '../config.js';
 import { ApiError } from '../http/errors.js';
 import { validate } from '../http/validate.js';
-import { listOutbox, latestOtpForEmail, type OutboxRow } from '../repositories/outbox.repo.js';
+import { listOutbox, type OutboxRow } from '../repositories/outbox.repo.js';
 import { redriveFailedApplications } from '../services/fit/index.js';
 
 export const opsRouter: Router = Router();
 
 function toOutboxMessage(row: OutboxRow): OutboxMessage {
-  // Redact the OTP plaintext — an unauthenticated reader must never see a live code (the dev hint
-  // reads it from /ops/dev/latest-otp instead). Non-OTP bodies (status emails) are not secrets.
+  // Redact historic OTP plaintext — an unauthenticated reader must never see a sign-in code.
+  // Non-OTP bodies (status emails) are not secrets.
   const includeBody = row.body !== null && row.kind !== 'otp';
   return {
     id: row.id,
@@ -49,20 +45,6 @@ opsRouter.get('/ops/outbox', (req: Request, res) => {
   assertDevOnly();
   const messages = listOutbox(req.app.locals.db).map(toOutboxMessage);
   res.status(200).json(messages);
-});
-
-const latestOtpQuery = z.object({ email: z.string().email() }).strict();
-
-// GET /ops/dev/latest-otp?email= → { code } — DEV-ONLY plaintext OTP for the SignIn hint. 404 in prod.
-opsRouter.get('/ops/dev/latest-otp', validate({ query: latestOtpQuery }), (req: Request, res) => {
-  assertDevOnly();
-  const { email } = req.query as unknown as z.infer<typeof latestOtpQuery>;
-  const row = latestOtpForEmail(req.app.locals.db, email);
-  const match = row?.body ? /\b(\d{4,8})\b/.exec(row.body) : null;
-  if (!match) {
-    throw ApiError.notFound('No OTP found for that email');
-  }
-  res.status(200).json({ code: match[1] });
 });
 
 const redriveBody = z.object({ applicationId: z.string().min(1).optional() }).strict();

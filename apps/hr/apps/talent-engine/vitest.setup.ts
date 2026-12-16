@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 import { server } from './src/test-support/server';
 import {
   resetCandidateProfile,
+  resetIdentity,
   resetMyApplications,
   resetOutbox,
 } from './src/test-support/handlers';
@@ -23,6 +24,7 @@ afterEach(() => {
   resetCandidateProfile();
   resetMyApplications();
   resetOutbox();
+  resetIdentity();
   localStorage.clear();
 });
 

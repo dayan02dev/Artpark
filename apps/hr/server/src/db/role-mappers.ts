@@ -23,6 +23,7 @@ import type {
   SubFamily,
   RoleStatus,
   Allocation,
+  CustomQuestion,
 } from '@artpark/shared-types';
 import type { RoleRow, RoleRowWithCounts } from '../repositories/roles.repo.js';
 
@@ -32,9 +33,14 @@ function parseJson<T>(json: string | null): T | undefined {
   return JSON.parse(json) as T;
 }
 
-/** Full HR-view `Role` from a row-with-counts. `website` int→bool; JSON columns parsed. */
-export function rowToRole(row: RoleRowWithCounts): Role {
+/**
+ * Full HR-view `Role` from a row-with-counts. `website` int→bool; JSON columns parsed. `ownerName`
+ * (optional) is the display name of the TIR who posted it, resolved + passed by the service layer
+ * (batched) for the admin's "posted by" labels; `ownerId` comes straight from created_by.
+ */
+export function rowToRole(row: RoleRowWithCounts, ownerName?: string | null): Role {
   const jd = parseJson<RoleJD>(row.jd_json);
+  const customQuestions = parseJson<CustomQuestion[]>(row.custom_questions_json);
   const salaryBand = parseJson<SalaryBand>(row.salary_band_json);
   const requiredSkills = parseJson<string[]>(row.required_skills_json);
   const niceToHaveSkills = parseJson<string[]>(row.nice_to_have_skills_json);
@@ -52,7 +58,10 @@ export function rowToRole(row: RoleRowWithCounts): Role {
     ...(row.allocation !== null ? { allocation: row.allocation as Allocation } : {}),
     ...(row.tir_entity !== null ? { tirEntity: row.tir_entity } : {}),
     ...(row.tir_overview !== null ? { tirOverview: row.tir_overview } : {}),
+    ...(row.created_by !== null ? { ownerId: row.created_by } : { ownerId: null }),
+    ...(ownerName ? { ownerName } : { ownerName: null }),
     ...(jd !== undefined ? { jd } : {}),
+    ...(customQuestions !== undefined ? { customQuestions } : {}),
     ...(requiredSkills !== undefined ? { requiredSkills } : {}),
     ...(niceToHaveSkills !== undefined ? { niceToHaveSkills } : {}),
     ...(salaryBand !== undefined ? { salaryBand } : {}),
@@ -68,6 +77,7 @@ export function rowToRole(row: RoleRowWithCounts): Role {
 /** Public (unauthenticated) view: no counts, NO salaryBand, `updatedAt`→`postedAt`. */
 export function rowToPublicRole(row: RoleRow): PublicRole {
   const jd = parseJson<RoleJD>(row.jd_json);
+  const customQuestions = parseJson<CustomQuestion[]>(row.custom_questions_json);
   return {
     id: row.id,
     title: row.title,
@@ -82,6 +92,7 @@ export function rowToPublicRole(row: RoleRow): PublicRole {
     ...(row.tir_overview !== null ? { tirOverview: row.tir_overview } : {}),
     ...(row.is_demo === 1 ? { isDemo: true } : {}),
     ...(jd !== undefined ? { jd } : {}),
+    ...(customQuestions !== undefined ? { customQuestions } : {}),
     postedAt: row.updated_at,
   };
 }

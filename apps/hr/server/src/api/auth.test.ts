@@ -1,530 +1,896 @@
+/**
+ * Auth routes over the real middleware stack: `POST /auth/session` (ARTPARK single login), the hiring
+ * staff sign-in (`POST /auth/hr/login`, `POST /auth/hr/otp/request`), the central sign-in page's
+ * hand-off to the hiring portal (`POST /auth/handoff*`), plus refresh/me. Supabase and
+ * the identity API are never contacted — global `fetch` is stubbed per suite — and the config is
+ * mocked so single login (and, where a test turns it on, identity provisioning) is configured. The
+ * principal-resolution rules (link / relink / denial) are covered at the service level in
+ * services/auth.service.test.ts.
+ */
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Express } from 'express';
-import type { AuthSession, OutboxMessage, Principal } from '@artpark/shared-types';
+import type { AuthSession, Principal } from '@artpark/shared-types';
 import {
   makeTestContext,
   seedUser,
+  tokenFor,
   body,
   type ErrorBody,
   type TestContext,
 } from '../test-support/harness.js';
 import type { Db } from '../db/index.js';
-import { OTP_MAX_ATTEMPTS } from '../auth/otp.js';
-import { latestOtpForEmail } from '../repositories/outbox.repo.js';
+import type { Config } from '../config.js';
+import type { Persona } from '../auth/principal.js';
+import { __resetHandoffs } from '../auth/handoff.js';
+
+// The mocked config's single-login + provisioning settings: set before each test; a test may change them.
+const idp = vi.hoisted(
+  (): { supabase: Config['SUPABASE']; provision: Config['IDENTITY_PROVISION'] } => ({
+    supabase: { enabled: false },
+    provision: { enabled: false },
+  }),
+);
+vi.mock('../config.js', async (orig) => {
+  const actual = await orig<{ config: Config }>();
+  return {
+    config: {
+      ...actual.config,
+      get SUPABASE() {
+        return idp.supabase;
+      },
+      get IDENTITY_PROVISION() {
+        return idp.provision;
+      },
+    },
+  };
+});
 
 const BASE = '/api/v1';
+const CONFIRMED_AT = '2026-01-01T00:00:00.000Z';
 
-/**
- * Request an OTP for an email and return the plaintext code. The code is read straight from the DB
- * outbox row — `/ops/outbox` now REDACTS OTP bodies, so it can no longer be scraped over HTTP (that
- * is exactly what the redaction test asserts). Tests that need the real code use the DB (or the
- * dev-only /ops/dev/latest-otp endpoint, which is exercised separately in ops.dev.test.ts).
- */
-async function requestAndReadOtp(app: Express, db: Db, email: string): Promise<string> {
-  const res = await request(app).post(`${BASE}/auth/candidate/otp/request`).send({ email });
-  expect(res.status).toBe(200);
-  const row = latestOtpForEmail(db, email.toLowerCase());
-  const code = row?.body?.match(/\d{6}/)?.[0];
-  if (!code) throw new Error('no OTP code found in outbox');
-  return code;
+interface IdpUser {
+  id: string;
+  email?: string;
+  email_confirmed_at?: string | null;
 }
 
-function auditActions(db: Db): string[] {
-  return (
-    db.prepare('SELECT action FROM audit_log ORDER BY created_at').all() as { action: string }[]
-  ).map((r) => r.action);
+/** What the stubbed Supabase answers for `GET /auth/v1/user`, keyed by access token. */
+let idpUsers: Record<string, IdpUser>;
+let fetchMock: Mock<typeof fetch>;
+
+function exchange(app: Express, accessToken: string, portal: 'careers' | 'hiring') {
+  return request(app).post(`${BASE}/auth/session`).send({ accessToken, portal });
 }
 
-interface AuditRow {
-  action: string;
-  actor_id: string | null;
-  persona: string | null;
-  entity_type: string | null;
-  entity_id: string | null;
-  payload_json: string | null;
+function count(db: Db, table: 'users' | 'candidates'): number {
+  return (db.prepare(`SELECT COUNT(*) n FROM ${table}`).get() as { n: number }).n;
 }
 
-/** The full audit rows for a given action, in insertion order. */
-function auditRows(db: Db, action: string): AuditRow[] {
-  return db
-    .prepare(
-      'SELECT action, actor_id, persona, entity_type, entity_id, payload_json FROM audit_log WHERE action = ? ORDER BY created_at',
-    )
-    .all(action) as AuditRow[];
-}
-
-describe('candidate OTP auth', () => {
+describe('POST /auth/session (ARTPARK single login)', () => {
   let ctx: TestContext;
   beforeEach(() => {
     ctx = makeTestContext();
+    idp.supabase = { enabled: true, url: 'https://idp.test', anonKey: 'anon-key' };
+    idpUsers = {};
+    fetchMock = vi.fn<typeof fetch>((_input, init) => {
+      const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
+      const user = idpUsers[token];
+      return Promise.resolve(
+        user ? Response.json(user) : Response.json({ msg: 'invalid JWT' }, { status: 401 }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
   });
   afterEach(() => {
+    vi.unstubAllGlobals();
     ctx.db.close();
   });
 
-  it('request → 200 { sent, devHint }, writes an otp row (hashed) + an outbox row + audit', async () => {
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/request`)
-      .send({ email: 'Alice@Example.com' });
-    expect(res.status).toBe(200);
-    expect(body<{ sent: boolean; devHint?: string }>(res).sent).toBe(true);
-
-    // otp_codes row stores a HASH, never the plaintext code.
-    const otp = ctx.db.prepare('SELECT email, code_hash FROM otp_codes').get() as {
-      email: string;
-      code_hash: string;
+  it('careers: verifies the token with Supabase, then signs in a new candidate linked to the identity', async () => {
+    idpUsers['tok-new'] = {
+      id: 'idp-new',
+      email: 'New@Example.com',
+      email_confirmed_at: CONFIRMED_AT,
     };
-    expect(otp.email).toBe('alice@example.com'); // normalized
-    expect(otp.code_hash).toMatch(/^[0-9a-f]{64}$/);
 
-    // outbox has the code in its body, kind 'otp'.
-    const outbox = ctx.db.prepare('SELECT kind, body FROM outbox').get() as {
-      kind: string;
-      body: string;
-    };
-    expect(outbox.kind).toBe('otp');
-    expect(outbox.body).toMatch(/\d{6}/);
-
-    expect(auditActions(ctx.db)).toContain('otp.requested');
-  });
-
-  it('verify with the correct code → AuthSession, creates a candidate shell, /auth/me works', async () => {
-    const code = await requestAndReadOtp(ctx.app, ctx.db, 'new@example.com');
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'new@example.com', code });
+    const res = await exchange(ctx.app, 'tok-new', 'careers');
     expect(res.status).toBe(200);
     const session = body<AuthSession>(res);
-    expect(session.token).toBeTruthy();
     expect(session.principal.persona).toBe('candidate');
-    expect(session.principal.candidateId).toBeTruthy();
 
-    // A candidate row was created for the email.
-    const cand = ctx.db
-      .prepare('SELECT id, status FROM candidates WHERE email = ?')
-      .get('new@example.com') as { id: string; status: string } | undefined;
-    expect(cand?.status).toBe('draft');
-    expect(cand?.id).toBe(session.principal.candidateId);
+    // The token was checked with Supabase's user endpoint, with the anon key + the bearer token.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('https://idp.test/auth/v1/user');
+    const headers = new Headers(init?.headers);
+    expect(headers.get('apikey')).toBe('anon-key');
+    expect(headers.get('authorization')).toBe('Bearer tok-new');
 
-    // The issued token is accepted by /auth/me.
+    const row = ctx.db
+      .prepare('SELECT id, status, auth_user_id FROM candidates WHERE email = ?')
+      .get('new@example.com') as { id: string; status: string; auth_user_id: string };
+    expect(row).toEqual({
+      id: session.principal.candidateId,
+      status: 'draft',
+      auth_user_id: 'idp-new',
+    });
+
+    // The issued portal token is accepted downstream.
     const me = await request(ctx.app)
       .get(`${BASE}/auth/me`)
       .set('Authorization', `Bearer ${session.token}`);
     expect(me.status).toBe(200);
-    expect(body<Principal>(me).persona).toBe('candidate');
-
-    const actions = auditActions(ctx.db);
-    expect(actions).toContain('candidate.created');
-    expect(actions).toContain('otp.verified');
+    expect(body<Principal>(me)).toMatchObject({
+      persona: 'candidate',
+      candidateId: session.principal.candidateId,
+    });
   });
 
-  it('reuses an existing candidate on verify (no duplicate shell)', async () => {
-    // First sign-in creates the shell.
-    let code = await requestAndReadOtp(ctx.app, ctx.db, 'repeat@example.com');
-    const first = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'repeat@example.com', code }),
-    );
-    // Second sign-in reuses it.
-    code = await requestAndReadOtp(ctx.app, ctx.db, 'repeat@example.com');
-    const second = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'repeat@example.com', code }),
-    );
-    expect(second.principal.candidateId).toBe(first.principal.candidateId);
-    const count = ctx.db
-      .prepare('SELECT COUNT(*) c FROM candidates WHERE email = ?')
-      .get('repeat@example.com') as {
-      c: number;
-    };
-    expect(count.c).toBe(1);
-  });
+  it('hiring: signs in the staff member whose row has the verified email', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: 'hr@artpark.in', persona: 'hr' });
+    idpUsers['tok-hr'] = { id: 'idp-hr', email: 'hr@artpark.in', email_confirmed_at: CONFIRMED_AT };
 
-  it('rejects a wrong code with 401 and increments attempts', async () => {
-    await requestAndReadOtp(ctx.app, ctx.db, 'x@example.com');
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'x@example.com', code: '000000' });
-    expect(res.status).toBe(401);
-    expect(body<ErrorBody>(res).error.code).toBe('UNAUTHORIZED');
-    const otp = ctx.db
-      .prepare('SELECT attempts FROM otp_codes WHERE email = ?')
-      .get('x@example.com') as {
-      attempts: number;
-    };
-    expect(otp.attempts).toBe(1);
-  });
-
-  it('rejects a replayed (already-consumed) code with 401', async () => {
-    const code = await requestAndReadOtp(ctx.app, ctx.db, 'replay@example.com');
-    const ok = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'replay@example.com', code });
-    expect(ok.status).toBe(200);
-    // Same code again → the row is consumed → no active OTP → 401.
-    const again = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'replay@example.com', code });
-    expect(again.status).toBe(401);
-  });
-
-  it('rejects an expired code with 401', async () => {
-    await requestAndReadOtp(ctx.app, ctx.db, 'exp@example.com');
-    // Force-expire the stored code.
-    ctx.db
-      .prepare("UPDATE otp_codes SET expires_at = '2000-01-01T00:00:00.000Z' WHERE email = ?")
-      .run('exp@example.com');
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'exp@example.com', code: '123456' });
-    expect(res.status).toBe(401);
-  });
-
-  it('does not reveal whether an email exists (request always 200)', async () => {
-    // No candidate/user exists for this email; request still succeeds.
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/request`)
-      .send({ email: 'stranger@nowhere.com' });
+    const res = await exchange(ctx.app, 'tok-hr', 'hiring');
     expect(res.status).toBe(200);
-    expect(body<{ sent: boolean }>(res).sent).toBe(true);
+    expect(body<AuthSession>(res).principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+    const user = ctx.db.prepare(`SELECT auth_user_id FROM users WHERE id = 'u_hr'`).get() as {
+      auth_user_id: string;
+    };
+    expect(user.auth_user_id).toBe('idp-hr');
   });
 
-  it('rate-limits repeated OTP requests at the ROUTE level → 429 RATE_LIMITED (no unbounded inbox spam)', async () => {
-    const email = 'spammed@example.com';
-    // The OTP-request limiter allows a fixed number per window per (ip, email); keep going till blocked.
-    let allowed = 0;
-    let blockedStatus = 0;
-    let blockedCode = '';
-    for (let i = 0; i < 25; i++) {
-      const res = await request(ctx.app).post(`${BASE}/auth/candidate/otp/request`).send({ email });
-      if (res.status === 429) {
-        blockedStatus = res.status;
-        blockedCode = body<ErrorBody>(res).error.code;
-        break;
+  it('hiring: an identity with no staff row → 403 NO_PORTAL_ACCESS, and nothing is created', async () => {
+    idpUsers['tok-out'] = {
+      id: 'idp-out',
+      email: 'out@example.com',
+      email_confirmed_at: CONFIRMED_AT,
+    };
+
+    const res = await exchange(ctx.app, 'tok-out', 'hiring');
+    expect(res.status).toBe(403);
+    expect(body<ErrorBody>(res).error).toEqual({
+      code: 'NO_PORTAL_ACCESS',
+      message: "This account doesn't have access to the hiring portal. Ask ARTPARK HR to add you.",
+    });
+    expect(count(ctx.db, 'users')).toBe(0);
+    expect(count(ctx.db, 'candidates')).toBe(0);
+  });
+
+  it.each([401, 403])(
+    'a token Supabase rejects (%i) → 401, and nothing is created',
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(Response.json({ msg: 'invalid JWT' }, { status }));
+
+      const res = await exchange(ctx.app, 'tok-expired', 'careers');
+      expect(res.status).toBe(401);
+      expect(body<ErrorBody>(res).error).toEqual({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid or expired sign-in',
+      });
+      expect(count(ctx.db, 'candidates')).toBe(0);
+    },
+  );
+
+  it.each<[string, IdpUser]>([
+    ['an unconfirmed email', { id: 'idp-u', email: 'u@example.com', email_confirmed_at: null }],
+    ['no email at all', { id: 'idp-p', email_confirmed_at: CONFIRMED_AT }],
+  ])('an identity with %s → 401 (principals are matched by verified email)', async (_, user) => {
+    idpUsers['tok'] = user;
+    const res = await exchange(ctx.app, 'tok', 'careers');
+    expect(res.status).toBe(401);
+    expect(count(ctx.db, 'candidates')).toBe(0);
+  });
+
+  it('Supabase unreachable or failing → 503, never a 401', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    const down = await exchange(ctx.app, 'tok', 'careers');
+    expect(down.status).toBe(503);
+    expect(body<ErrorBody>(down).error).toEqual({
+      code: 'SERVICE_UNAVAILABLE',
+      message: 'Identity provider unavailable',
+    });
+
+    fetchMock.mockResolvedValueOnce(new Response('upstream error', { status: 502 }));
+    expect((await exchange(ctx.app, 'tok', 'careers')).status).toBe(503);
+  });
+
+  it('single login not configured → 503 without contacting Supabase', async () => {
+    idp.supabase = { enabled: false };
+    const res = await exchange(ctx.app, 'tok', 'careers');
+    expect(res.status).toBe(503);
+    expect(body<ErrorBody>(res).error.message).toBe('Single sign-in is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {},
+    { accessToken: '', portal: 'careers' },
+    { accessToken: 'tok', portal: 'admin' },
+    { accessToken: 'tok', portal: 'careers', email: 'x@example.com' },
+  ])('rejects a malformed body %j with 400 before contacting Supabase', async (payload) => {
+    const res = await request(ctx.app).post(`${BASE}/auth/session`).send(payload);
+    expect(res.status).toBe(400);
+    expect(body<ErrorBody>(res).error.code).toBe('VALIDATION_ERROR');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rate-limits repeated exchanges → 429 RATE_LIMITED', async () => {
+    let blocked: ErrorBody | undefined;
+    for (let i = 0; i < 25 && !blocked; i++) {
+      const res = await exchange(ctx.app, 'tok-bad', 'careers');
+      if (res.status === 429) blocked = body<ErrorBody>(res);
+      else expect(res.status).toBe(401);
+    }
+    expect(blocked?.error.code).toBe('RATE_LIMITED');
+  });
+});
+
+// ─────────────────────────── hiring staff sign-in ───────────────────────────
+
+const SUPABASE_URL = 'https://idp.test';
+const IDENTITY_API_URL = 'https://identity.test';
+const PROVISION_KEY = 'provision-key';
+const TOKEN_URL = `${SUPABASE_URL}/auth/v1/token?grant_type=password`;
+const OTP_URL = `${SUPABASE_URL}/auth/v1/otp`;
+const PROVISION_URL = `${IDENTITY_API_URL}/auth/provision`;
+
+const HR_EMAIL = 'hr@artpark.in';
+const HR_PASSWORD = 'Hr#Issued2026';
+const IDENTITY_PASSWORD = 'Identity#2026';
+const NO_HIRING_ACCESS =
+  "This account doesn't have access to the hiring portal. Ask ARTPARK HR to add you.";
+
+interface OutboundCall {
+  url: string;
+  headers: Headers;
+  body: unknown;
+}
+
+/** Every stubbed outbound request, in order, with its parsed JSON body. */
+function outbound(mock: Mock<typeof fetch>): OutboundCall[] {
+  return mock.mock.calls.map(([input, init]) => ({
+    url: input instanceof Request ? input.url : input.toString(),
+    headers: new Headers(init?.headers),
+    body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+  }));
+}
+
+describe('hiring staff sign-in (POST /auth/hr/login, POST /auth/hr/otp/request)', () => {
+  let ctx: TestContext;
+  /** The identities the stubbed Supabase knows: email → id + password. */
+  let identities: Record<string, { id: string; password: string }>;
+  /** What the stubbed identity API answers for `POST /auth/provision`. */
+  let provisionReply: () => Response;
+  let staffFetch: Mock<typeof fetch>;
+
+  beforeEach(() => {
+    ctx = makeTestContext();
+    idp.supabase = { enabled: true, url: SUPABASE_URL, anonKey: 'anon-key' };
+    idp.provision = { enabled: true, url: IDENTITY_API_URL, key: PROVISION_KEY };
+    identities = {};
+    provisionReply = () => Response.json({ id: 'idp-hr', created: true, password_copied: true });
+    staffFetch = vi.fn<typeof fetch>((input, init) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        email?: string;
+        password?: string;
+      };
+      if (url === TOKEN_URL) {
+        const identity = sent.email ? identities[sent.email] : undefined;
+        return Promise.resolve(
+          identity && identity.password === sent.password
+            ? Response.json({
+                access_token: 'sb-access',
+                user: { id: identity.id, email: sent.email, email_confirmed_at: CONFIRMED_AT },
+              })
+            : Response.json({ error: 'invalid_grant' }, { status: 400 }),
+        );
       }
+      if (url === OTP_URL) return Promise.resolve(Response.json({}));
+      if (url === PROVISION_URL) return Promise.resolve(provisionReply());
+      return Promise.reject(new Error(`unexpected fetch to ${url}`));
+    });
+    vi.stubGlobal('fetch', staffFetch);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    ctx.db.close();
+  });
+
+  function login(email: string, password: string) {
+    return request(ctx.app).post(`${BASE}/auth/hr/login`).send({ email, password });
+  }
+
+  function requestCode(email: string) {
+    return request(ctx.app).post(`${BASE}/auth/hr/otp/request`).send({ email });
+  }
+
+  function staffRow(id: string) {
+    return ctx.db.prepare('SELECT auth_user_id, password_hash FROM users WHERE id = ?').get(id) as {
+      auth_user_id: string | null;
+      password_hash: string | null;
+    };
+  }
+
+  function audits(action: string) {
+    return (
+      ctx.db
+        .prepare('SELECT actor_id, entity_id, payload_json FROM audit_log WHERE action = ?')
+        .all(action) as {
+        actor_id: string | null;
+        entity_id: string;
+        payload_json: string | null;
+      }[]
+    ).map(({ payload_json, ...row }) => ({
+      ...row,
+      payload: payload_json ? (JSON.parse(payload_json) as unknown) : null,
+    }));
+  }
+
+  const urls = () => outbound(staffFetch).map((call) => call.url);
+
+  describe('POST /auth/hr/login', () => {
+    it('the identity password signs in the staff row with that email, links it, and drops the HR hash', async () => {
+      seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+      identities[HR_EMAIL] = { id: 'idp-hr', password: IDENTITY_PASSWORD };
+
+      const res = await login('HR@artpark.in', IDENTITY_PASSWORD);
       expect(res.status).toBe(200);
-      allowed++;
-    }
-    expect(blockedStatus, 'expected the OTP-request route to eventually 429').toBe(429);
-    expect(blockedCode).toBe('RATE_LIMITED');
-    // Only the allowed requests reached the mailer — the blocked one wrote no outbox row.
-    const count = ctx.db.prepare('SELECT COUNT(*) c FROM outbox WHERE to_email = ?').get(email) as {
-      c: number;
-    };
-    expect(count.c).toBe(allowed);
-  });
+      const session = body<AuthSession>(res);
+      expect(session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+      expect(staffRow('u_hr')).toEqual({ auth_user_id: 'idp-hr', password_hash: null });
 
-  it('rejects a malformed email/code with 400 VALIDATION_ERROR', async () => {
-    const badEmail = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/request`)
-      .send({ email: 'not-email' });
-    expect(badEmail.status).toBe(400);
-    expect(body<ErrorBody>(badEmail).error.code).toBe('VALIDATION_ERROR');
+      // Only the Supabase password grant was consulted (normalised email, anon key) — no provisioning.
+      const [grant, ...rest] = outbound(staffFetch);
+      expect(rest).toEqual([]);
+      expect(grant?.url).toBe(TOKEN_URL);
+      expect(grant?.headers.get('apikey')).toBe('anon-key');
+      expect(grant?.body).toEqual({ email: HR_EMAIL, password: IDENTITY_PASSWORD });
+      expect(audits('identity.linked')).toEqual([
+        { actor_id: 'u_hr', entity_id: 'u_hr', payload: { authUserId: 'idp-hr' } },
+      ]);
 
-    const badCode = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'a@b.com', code: '1' }); // too short
-    expect(badCode.status).toBe(400);
-  });
+      // The issued token authenticates downstream as that staff member.
+      const me = await request(ctx.app)
+        .get(`${BASE}/auth/me`)
+        .set('Authorization', `Bearer ${session.token}`);
+      expect(body<Principal>(me)).toMatchObject({ persona: 'hr', userId: 'u_hr' });
 
-  it('locks out after OTP_MAX_ATTEMPTS wrong codes — even the CORRECT code is then rejected', async () => {
-    const code = await requestAndReadOtp(ctx.app, ctx.db, 'lock@example.com');
-    for (let i = 0; i < OTP_MAX_ATTEMPTS; i++) {
-      const wrong = await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'lock@example.com', code: '000000' });
-      expect(wrong.status).toBe(401);
-    }
-    // attempts is now at the cap.
-    const otp = ctx.db
-      .prepare('SELECT attempts FROM otp_codes WHERE email = ?')
-      .get('lock@example.com') as { attempts: number };
-    expect(otp.attempts).toBe(OTP_MAX_ATTEMPTS);
-
-    // The genuine code no longer works: the lockout is on the code, not just the guess.
-    const now = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'lock@example.com', code });
-    expect(now.status).toBe(401);
-    expect(body<ErrorBody>(now).error.message).toBe('Invalid or expired code');
-
-    // No candidate was ever established despite knowing the right code.
-    const cand = ctx.db
-      .prepare('SELECT id FROM candidates WHERE email = ?')
-      .get('lock@example.com');
-    expect(cand).toBeUndefined();
-  });
-
-  it('a fresh request issues a NEW code and invalidates the previous one (latest-active wins)', async () => {
-    const first = await requestAndReadOtp(ctx.app, ctx.db, 'rotate@example.com');
-    // Age the first row so ORDER BY created_at DESC is deterministic (same-ms inserts otherwise tie).
-    ctx.db
-      .prepare("UPDATE otp_codes SET created_at = '2000-01-01T00:00:00.000Z' WHERE email = ?")
-      .run('rotate@example.com');
-    const second = await requestAndReadOtp(ctx.app, ctx.db, 'rotate@example.com');
-
-    // Two distinct codes now exist as two rows.
-    expect(second).not.toBe(first);
-    const count = ctx.db
-      .prepare('SELECT COUNT(*) c FROM otp_codes WHERE email = ?')
-      .get('rotate@example.com') as { c: number };
-    expect(count.c).toBe(2);
-
-    // The OLD code is rejected (only the latest-active is honoured)...
-    const old = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'rotate@example.com', code: first });
-    expect(old.status).toBe(401);
-
-    // ...and the NEW code works.
-    const fresh = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/verify`)
-      .send({ email: 'rotate@example.com', code: second });
-    expect(fresh.status).toBe(200);
-  });
-
-  it('the created candidate shell has a valid, parseable profile_json skeleton', async () => {
-    const code = await requestAndReadOtp(ctx.app, ctx.db, 'shell@example.com');
-    const session = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'shell@example.com', code }),
-    );
-    const row = ctx.db
-      .prepare(
-        'SELECT profile_json, job_families_json, hide_from_json, consent FROM candidates WHERE email = ?',
-      )
-      .get('shell@example.com') as {
-      profile_json: string;
-      job_families_json: string;
-      hide_from_json: string;
-      consent: number;
-    };
-    // profile_json parses and carries the identity fields (never null/garbage).
-    const profile = JSON.parse(row.profile_json) as { id: string; status: string; email: string };
-    expect(profile.id).toBe(session.principal.candidateId);
-    expect(profile.status).toBe('draft');
-    expect(profile.email).toBe('shell@example.com');
-    // The JSON list columns are valid empty arrays, and consent defaults off.
-    expect(JSON.parse(row.job_families_json)).toEqual([]);
-    expect(JSON.parse(row.hide_from_json)).toEqual([]);
-    expect(row.consent).toBe(0);
-  });
-
-  it('the otp.verified audit row carries the candidate actor + persona (not just the action string)', async () => {
-    const code = await requestAndReadOtp(ctx.app, ctx.db, 'audit@example.com');
-    const session = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'audit@example.com', code }),
-    );
-    const rows = auditRows(ctx.db, 'otp.verified');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      actor_id: session.principal.candidateId,
-      persona: 'candidate',
-      entity_type: 'candidate',
-      entity_id: session.principal.candidateId,
+      // With the hash gone, the old HR password no longer signs in.
+      expect((await login(HR_EMAIL, HR_PASSWORD)).status).toBe(401);
     });
 
-    // The otp.requested row is anonymous (no candidate yet) and keyed by email.
-    const req = auditRows(ctx.db, 'otp.requested');
-    expect(req[0]).toMatchObject({
-      actor_id: null,
-      persona: 'candidate',
-      entity_id: 'audit@example.com',
+    it('the identity password of an account with no hiring access → 403 NO_PORTAL_ACCESS', async () => {
+      identities['priya@example.com'] = { id: 'idp-priya', password: IDENTITY_PASSWORD };
+
+      const res = await login('priya@example.com', IDENTITY_PASSWORD);
+      expect(res.status).toBe(403);
+      expect(body<ErrorBody>(res).error).toEqual({
+        code: 'NO_PORTAL_ACCESS',
+        message: NO_HIRING_ACCESS,
+      });
+      expect(count(ctx.db, 'users')).toBe(0);
+      expect(count(ctx.db, 'candidates')).toBe(0);
+    });
+
+    it.each([
+      [true, null],
+      [false, 'kept'],
+    ] as const)(
+      'identity rejects, the HR password matches → session; identity issued with it (password_copied %s → hash %s)',
+      async (passwordCopied, hash) => {
+        seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+        const hrHash = staffRow('u_hr').password_hash;
+        provisionReply = () =>
+          Response.json({ id: 'idp-hr', created: true, password_copied: passwordCopied });
+
+        const res = await login(HR_EMAIL, HR_PASSWORD);
+        expect(res.status).toBe(200);
+        expect(body<AuthSession>(res).principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+
+        const [grant, provision, ...rest] = outbound(staffFetch);
+        expect(rest).toEqual([]);
+        expect(grant?.url).toBe(TOKEN_URL);
+        expect(provision?.url).toBe(PROVISION_URL);
+        expect(provision?.headers.get('x-provision-key')).toBe(PROVISION_KEY);
+        expect(provision?.body).toEqual({ email: HR_EMAIL, password: HR_PASSWORD });
+
+        expect(staffRow('u_hr')).toEqual({
+          auth_user_id: 'idp-hr',
+          password_hash: hash === 'kept' ? hrHash : null,
+        });
+        expect(audits('identity.linked')).toEqual([
+          { actor_id: 'u_hr', entity_id: 'u_hr', payload: { authUserId: 'idp-hr' } },
+        ]);
+        expect(audits('staff.login')).toEqual([
+          {
+            actor_id: 'u_hr',
+            entity_id: 'u_hr',
+            payload: { via: 'hr_password', identityIssued: true },
+          },
+        ]);
+      },
+    );
+
+    it.each([
+      ['provisioning is not configured', () => (idp.provision = { enabled: false })],
+      [
+        'the identity API fails (500)',
+        () => (provisionReply = () => new Response('boom', { status: 500 })),
+      ],
+    ])('identity rejects, the HR password matches, %s → still a session', async (_, arrange) => {
+      seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+      const before = staffRow('u_hr');
+      arrange();
+
+      const res = await login(HR_EMAIL, HR_PASSWORD);
+      expect(res.status).toBe(200);
+      expect(body<AuthSession>(res).principal.userId).toBe('u_hr');
+      // Nothing issued: no link, and the HR password stays the way in.
+      expect(staffRow('u_hr')).toEqual({ auth_user_id: null, password_hash: before.password_hash });
+      expect(audits('identity.linked')).toEqual([]);
+      expect(audits('staff.login')).toEqual([
+        expect.objectContaining({ payload: { via: 'hr_password', identityIssued: false } }),
+      ]);
+    });
+
+    it.each([
+      ['answers 503', () => staffFetch.mockResolvedValueOnce(new Response('', { status: 503 }))],
+      ['is unreachable', () => staffFetch.mockRejectedValueOnce(new TypeError('fetch failed'))],
+      ['is not configured', () => (idp.supabase = { enabled: false })],
+    ])('Supabase %s → the HR password still signs in', async (_, arrange) => {
+      seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+      idp.provision = { enabled: false };
+      arrange();
+
+      const res = await login(HR_EMAIL, HR_PASSWORD);
+      expect(res.status).toBe(200);
+      expect(body<AuthSession>(res).principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+    });
+
+    it.each<[string, (db: Db) => void, string, string | null]>([
+      [
+        'a wrong password',
+        (db) => seedUser(db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD }),
+        'bad_password',
+        'u_hr',
+      ],
+      ['an unknown email', () => undefined, 'unknown_email', null],
+      [
+        'staff with no HR password',
+        (db) => seedUser(db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' }),
+        'no_hr_password',
+        'u_hr',
+      ],
+      [
+        'a non-hiring persona holding an HR password',
+        (db) =>
+          seedUser(db, { id: 'u_fin', email: HR_EMAIL, persona: 'finance', password: 'Other#1' }),
+        'no_hr_password',
+        'u_fin',
+      ],
+    ])('%s → 401, audited staff.login_failed (%s)', async (_, arrange, reason, actorId) => {
+      arrange(ctx.db);
+      identities[HR_EMAIL] = { id: 'idp-hr', password: IDENTITY_PASSWORD };
+
+      const res = await login(HR_EMAIL, 'Other#1');
+      expect(res.status).toBe(401);
+      expect(body<ErrorBody>(res).error).toEqual({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid email or password',
+      });
+      expect(audits('staff.login_failed')).toEqual([
+        { actor_id: actorId, entity_id: HR_EMAIL, payload: { reason } },
+      ]);
+      expect(urls()).toEqual([TOKEN_URL]); // nothing issued for a failed sign-in
+    });
+
+    it('Supabase rate-limits the password grant → 429, without trying the HR password', async () => {
+      seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+      staffFetch.mockResolvedValueOnce(new Response('', { status: 429 }));
+
+      const res = await login(HR_EMAIL, HR_PASSWORD);
+      expect(res.status).toBe(429);
+      expect(body<ErrorBody>(res).error.code).toBe('RATE_LIMITED');
+      expect(urls()).toEqual([TOKEN_URL]);
+      expect(audits('staff.login')).toEqual([]);
+    });
+
+    it.each([
+      {},
+      { email: 'not-an-email', password: 'x' },
+      { email: HR_EMAIL, password: '' },
+      { email: HR_EMAIL, password: 'x', persona: 'hr' },
+    ])('rejects a malformed body %j with 400 before contacting Supabase', async (payload) => {
+      const res = await request(ctx.app).post(`${BASE}/auth/hr/login`).send(payload);
+      expect(res.status).toBe(400);
+      expect(body<ErrorBody>(res).error.code).toBe('VALIDATION_ERROR');
+      expect(staffFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /auth/hr/otp/request', () => {
+    it('staff: issues the identity (no password), links it, then has Supabase email the code', async () => {
+      seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+      provisionReply = () => Response.json({ id: 'idp-hr', created: true, password_copied: false });
+
+      const res = await requestCode('HR@artpark.in');
+      expect(res.status).toBe(200);
+      expect(body(res)).toEqual({ sent: true });
+
+      const [provision, otp, ...rest] = outbound(staffFetch);
+      expect(rest).toEqual([]);
+      expect(provision?.url).toBe(PROVISION_URL);
+      expect(provision?.headers.get('x-provision-key')).toBe(PROVISION_KEY);
+      expect(provision?.body).toEqual({ email: HR_EMAIL });
+      expect(otp?.url).toBe(OTP_URL);
+      expect(otp?.headers.get('apikey')).toBe('anon-key');
+      expect(otp?.body).toEqual({ email: HR_EMAIL, create_user: false });
+
+      expect(staffRow('u_hr').auth_user_id).toBe('idp-hr');
+      expect(audits('otp.requested')).toEqual([
+        { actor_id: 'u_hr', entity_id: HR_EMAIL, payload: { portal: 'hiring', staff: true } },
+      ]);
+    });
+
+    it('an email with no staff row → 200 {sent:true} and nothing is sent anywhere', async () => {
+      const res = await requestCode('stranger@example.com');
+      expect(res.status).toBe(200);
+      expect(body(res)).toEqual({ sent: true });
+      expect(staffFetch).not.toHaveBeenCalled();
+      expect(audits('otp.requested')).toEqual([
+        {
+          actor_id: null,
+          entity_id: 'stranger@example.com',
+          payload: { portal: 'hiring', staff: false },
+        },
+      ]);
+    });
+
+    it.each<Persona>(['finance', 'interviewer', 'marketing'])(
+      'a %s users row (no hiring access) → 200 and nothing is sent',
+      async (persona) => {
+        seedUser(ctx.db, { id: 'u_other', email: 'other@artpark.in', persona });
+
+        const res = await requestCode('other@artpark.in');
+        expect(res.status).toBe(200);
+        expect(body(res)).toEqual({ sent: true });
+        expect(staffFetch).not.toHaveBeenCalled();
+        expect(staffRow('u_other').auth_user_id).toBeNull();
+      },
+    );
+
+    it('rate-limits per email: the 6th request in the window → 429, other emails unaffected', async () => {
+      seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+      for (let i = 0; i < 5; i++) expect((await requestCode(HR_EMAIL)).status).toBe(200);
+
+      const blocked = await requestCode(HR_EMAIL);
+      expect(blocked.status).toBe(429);
+      expect(body<ErrorBody>(blocked).error.code).toBe('RATE_LIMITED');
+      expect(urls().filter((url) => url === OTP_URL)).toHaveLength(5);
+
+      expect((await requestCode('someone@artpark.in')).status).toBe(200);
     });
   });
 });
 
-describe('HR login', () => {
+// ─────────────── hand-off: central ARTPARK sign-in page → hiring portal ───────────────
+
+interface HandoffCode {
+  code: string;
+  expiresAt: string;
+}
+
+describe('hand-off to the hiring portal (POST /auth/handoff, /auth/handoff/password, /auth/handoff/redeem)', () => {
   let ctx: TestContext;
+  /** What the stubbed Supabase answers for `GET /auth/v1/user`, keyed by access token. */
+  let users: Record<string, IdpUser>;
+  /** The identities the stubbed Supabase password grant knows: email → id + password. */
+  let identities: Record<string, { id: string; password: string }>;
+  let handoffFetch: Mock<typeof fetch>;
+
   beforeEach(() => {
     ctx = makeTestContext();
-    seedUser(ctx.db, {
-      id: 'u_hr',
-      email: 'hr@artpark.in',
-      persona: 'hr',
-      password: 'artpark-dev',
+    __resetHandoffs();
+    idp.supabase = { enabled: true, url: SUPABASE_URL, anonKey: 'anon-key' };
+    idp.provision = { enabled: true, url: IDENTITY_API_URL, key: PROVISION_KEY };
+    users = {};
+    identities = {};
+    handoffFetch = vi.fn<typeof fetch>((input, init) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url === `${SUPABASE_URL}/auth/v1/user`) {
+        const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+        const user = token ? users[token] : undefined;
+        return Promise.resolve(
+          user ? Response.json(user) : Response.json({ msg: 'invalid JWT' }, { status: 401 }),
+        );
+      }
+      if (url === TOKEN_URL) {
+        const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+          email?: string;
+          password?: string;
+        };
+        const identity = sent.email ? identities[sent.email] : undefined;
+        return Promise.resolve(
+          identity && identity.password === sent.password
+            ? Response.json({
+                access_token: 'sb-access',
+                user: { id: identity.id, email: sent.email, email_confirmed_at: CONFIRMED_AT },
+              })
+            : Response.json({ error: 'invalid_grant' }, { status: 400 }),
+        );
+      }
+      if (url === PROVISION_URL)
+        return Promise.resolve(
+          Response.json({ id: 'idp-hr', created: true, password_copied: true }),
+        );
+      return Promise.reject(new Error(`unexpected fetch to ${url}`));
     });
+    vi.stubGlobal('fetch', handoffFetch);
   });
   afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     ctx.db.close();
   });
 
-  it('correct credentials → AuthSession with hr persona + capabilities + audit', async () => {
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'hr@artpark.in', password: 'artpark-dev' });
+  function handoff(accessToken: string) {
+    return request(ctx.app).post(`${BASE}/auth/handoff`).send({ accessToken });
+  }
+
+  function handoffPassword(email: string, password: string) {
+    return request(ctx.app).post(`${BASE}/auth/handoff/password`).send({ email, password });
+  }
+
+  function redeem(code: string) {
+    return request(ctx.app).post(`${BASE}/auth/handoff/redeem`).send({ code });
+  }
+
+  function auditCount(action: string): number {
+    return (
+      ctx.db.prepare('SELECT COUNT(*) n FROM audit_log WHERE action = ?').get(action) as {
+        n: number;
+      }
+    ).n;
+  }
+
+  const EXPIRED = {
+    code: 'UNAUTHORIZED',
+    message: 'This sign-in link has expired. Please sign in again.',
+  };
+
+  it('a staff identity → a one-time code that redeems once for that hiring session + email', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    users['tok-hr'] = { id: 'idp-hr', email: 'HR@artpark.in', email_confirmed_at: CONFIRMED_AT };
+
+    const issued = await handoff('tok-hr');
+    expect(issued.status).toBe(200);
+    const { code, expiresAt } = body<HandoffCode>(issued);
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const ttl = Date.parse(expiresAt) - Date.now();
+    expect(ttl).toBeGreaterThan(50_000);
+    expect(ttl).toBeLessThanOrEqual(60_000);
+
+    const res = await redeem(code);
     expect(res.status).toBe(200);
-    const session = body<AuthSession>(res);
-    expect(session.principal.persona).toBe('hr');
-    expect(session.principal.userId).toBe('u_hr');
-    // CS3: HR no longer authors (no create_role); it edits/publishes + owns the pool.
-    expect(session.principal.capabilities).toContain('publish_website');
-    expect(session.principal.capabilities).toContain('edit_role');
-    expect(session.principal.capabilities).not.toContain('create_role');
-    expect(auditActions(ctx.db)).toContain('staff.login');
-  });
+    const redeemed = body<{ session: AuthSession; email: string }>(res);
+    expect(redeemed.email).toBe(HR_EMAIL);
+    expect(redeemed.session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
 
-  it('wrong password → 401 (generic) + staff.login_failed audit', async () => {
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'hr@artpark.in', password: 'nope' });
-    expect(res.status).toBe(401);
-    expect(body<ErrorBody>(res).error.message).toBe('Invalid email or password');
-    expect(auditActions(ctx.db)).toContain('staff.login_failed');
-  });
-
-  it('unknown email → 401 with the SAME generic message (no enumeration)', async () => {
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'ghost@artpark.in', password: 'whatever' });
-    expect(res.status).toBe(401);
-    expect(body<ErrorBody>(res).error.message).toBe('Invalid email or password');
-  });
-
-  it('a disabled-persona user (marketing) cannot log in → 401 + audit', async () => {
-    seedUser(ctx.db, {
-      id: 'u_mkt',
-      email: 'mkt@artpark.in',
-      persona: 'marketing',
-      password: 'artpark-dev',
-    });
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'mkt@artpark.in', password: 'artpark-dev' });
-    expect(res.status).toBe(401);
-    expect(auditActions(ctx.db)).toContain('staff.login_failed');
-  });
-
-  it('an hr user with a NULL password_hash is rejected → 401 (cannot log in with any password)', async () => {
-    // A staff row that was never given a credential (NULL hash) must not authenticate.
-    seedUser(ctx.db, { id: 'u_nopw', email: 'nopw@artpark.in', persona: 'hr' }); // no password ⇒ NULL
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'nopw@artpark.in', password: 'anything-at-all' });
-    expect(res.status).toBe(401);
-    expect(body<ErrorBody>(res).error.message).toBe('Invalid email or password');
-    expect(auditActions(ctx.db)).toContain('staff.login_failed');
-    // No session was minted.
-    expect(res.body).not.toHaveProperty('token');
-  });
-
-  it('unknown-email and wrong-password failures are indistinguishable (message AND status)', async () => {
-    const unknown = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'ghost@artpark.in', password: 'whatever' });
-    const wrong = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'hr@artpark.in', password: 'nope' });
-    expect(unknown.status).toBe(wrong.status);
-    expect(body<ErrorBody>(unknown).error).toEqual(body<ErrorBody>(wrong).error);
-  });
-
-  it('the staff.login audit row carries the user actor + hr persona', async () => {
-    await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'hr@artpark.in', password: 'artpark-dev' });
-    const rows = auditRows(ctx.db, 'staff.login');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      actor_id: 'u_hr',
-      persona: 'hr',
-      entity_type: 'user',
-      entity_id: 'u_hr',
-    });
-  });
-});
-
-describe('finance login RETIRED (1.18.0 — the approver persona is disabled)', () => {
-  let ctx: TestContext;
-  beforeEach(() => {
-    ctx = makeTestContext();
-    // Even if a finance user row exists (legacy), login must be refused — the persona is disabled.
-    seedUser(ctx.db, {
-      id: 'u_fin',
-      email: 'finance@artpark.in',
-      persona: 'finance',
-      password: 'artpark-finance',
-    });
-  });
-  afterEach(() => {
-    ctx.db.close();
-  });
-
-  it('a finance user can no longer sign in (generic 401; the persona is disabled)', async () => {
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'finance@artpark.in', password: 'artpark-finance' });
-    expect(res.status).toBe(401);
-    expect(body<ErrorBody>(res).error.message).toBe('Invalid email or password');
-    // The audited reason is the persona gate (not a bad password).
-    expect(auditActions(ctx.db)).toContain('staff.login_failed');
-  });
-});
-
-describe('hiring manager login (CS3 — same staff endpoint)', () => {
-  let ctx: TestContext;
-  beforeEach(() => {
-    ctx = makeTestContext();
-    seedUser(ctx.db, {
-      id: 'u_hm',
-      email: 'hm@artpark.in',
-      persona: 'hiring_manager',
-      password: 'artpark-hm',
-    });
-  });
-  afterEach(() => {
-    ctx.db.close();
-  });
-
-  it('HM signs in via /auth/hr/login → a TIR token with the FULL HR-equivalent capability set', async () => {
-    const res = await request(ctx.app)
-      .post(`${BASE}/auth/hr/login`)
-      .send({ email: 'hm@artpark.in', password: 'artpark-hm' });
-    expect(res.status).toBe(200);
-    const session = body<AuthSession>(res);
-    expect(session.principal.persona).toBe('hiring_manager');
-    expect(session.principal.userId).toBe('u_hm');
-    // A TIR runs a full portal; isolation to "my roles only" is server-side DATA scoping, not a
-    // capability restriction — so the token carries the whole HR-equivalent set.
-    expect(session.principal.capabilities).toEqual(
-      expect.arrayContaining([
-        'create_role',
-        'view_roles',
-        'edit_role',
-        'submit_role',
-        'transition_role',
-        'publish_website',
-        'view_pool',
-        'decide_application',
-        'manage_pipeline',
-        'market_role',
-        'view_fit_config',
-      ]),
-    );
-    // The ONE cap a TIR never holds: the finance package side.
-    expect(session.principal.capabilities).not.toContain('approve_role');
-    expect(auditActions(ctx.db)).toContain('staff.login');
-  });
-
-  it('the HM token authenticates /auth/me and reflects the HM persona + capabilities', async () => {
-    const login = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/hr/login`)
-        .send({ email: 'hm@artpark.in', password: 'artpark-hm' }),
-    );
+    // The parked session's token authenticates downstream as that staff member.
     const me = await request(ctx.app)
       .get(`${BASE}/auth/me`)
-      .set('Authorization', `Bearer ${login.token}`);
+      .set('Authorization', `Bearer ${redeemed.session.token}`);
     expect(me.status).toBe(200);
-    const principal = body<Principal>(me);
-    expect(principal.persona).toBe('hiring_manager');
-    expect(principal.capabilities).toContain('submit_role');
+    expect(body<Principal>(me)).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+
+    // Single use.
+    const again = await redeem(code);
+    expect(again.status).toBe(401);
+    expect(body<ErrorBody>(again).error).toEqual(EXPIRED);
+  });
+
+  it('access probe: staff → their persona, others → 403; writes nothing', async () => {
+    seedUser(ctx.db, { id: 'u_hm', email: 'hm@artpark.in', persona: 'hiring_manager' });
+    users['tok-hm'] = { id: 'idp-hm', email: 'HM@artpark.in', email_confirmed_at: CONFIRMED_AT };
+    users['tok-out'] = {
+      id: 'idp-out',
+      email: 'out@example.com',
+      email_confirmed_at: CONFIRMED_AT,
+    };
+    const audits = () =>
+      (ctx.db.prepare('SELECT COUNT(*) n FROM audit_log').get() as { n: number }).n;
+    const before = audits();
+
+    const ok = await request(ctx.app)
+      .post(`${BASE}/auth/handoff/access`)
+      .send({ accessToken: 'tok-hm' });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ persona: 'hiring_manager' });
+
+    const denied = await request(ctx.app)
+      .post(`${BASE}/auth/handoff/access`)
+      .send({ accessToken: 'tok-out' });
+    expect(denied.status).toBe(403);
+    expect(body<ErrorBody>(denied).error.code).toBe('NO_PORTAL_ACCESS');
+
+    const bad = await request(ctx.app)
+      .post(`${BASE}/auth/handoff/access`)
+      .send({ accessToken: 'nope' });
+    expect(bad.status).toBe(401);
+
+    expect(audits()).toBe(before);
+    const linked = ctx.db.prepare('SELECT auth_user_id FROM users WHERE id = ?').get('u_hm') as {
+      auth_user_id: string | null;
+    };
+    expect(linked.auth_user_id).toBeNull();
+  });
+
+  it('each hand-off gets its own code', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    users['tok-hr'] = { id: 'idp-hr', email: HR_EMAIL, email_confirmed_at: CONFIRMED_AT };
+
+    const first = body<HandoffCode>(await handoff('tok-hr')).code;
+    const second = body<HandoffCode>(await handoff('tok-hr')).code;
+    expect(first).not.toBe(second);
+    expect((await redeem(second)).status).toBe(200);
+    expect((await redeem(first)).status).toBe(200);
+  });
+
+  it('a code redeemed after its 60 seconds → 401', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    users['tok-hr'] = { id: 'idp-hr', email: HR_EMAIL, email_confirmed_at: CONFIRMED_AT };
+    const fresh = body<HandoffCode>(await handoff('tok-hr')).code;
+    const stale = body<HandoffCode>(await handoff('tok-hr')).code;
+
+    vi.advanceTimersByTime(59_000);
+    expect((await redeem(fresh)).status).toBe(200);
+
+    vi.advanceTimersByTime(1_000);
+    const res = await redeem(stale);
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual(EXPIRED);
+  });
+
+  it('an identity without hiring access → 403 NO_PORTAL_ACCESS, no code, and no denial audit', async () => {
+    seedUser(ctx.db, { id: 'u_fin', email: 'fin@artpark.in', persona: 'finance' });
+    users['tok-out'] = {
+      id: 'idp-out',
+      email: 'out@example.com',
+      email_confirmed_at: CONFIRMED_AT,
+    };
+    users['tok-fin'] = { id: 'idp-fin', email: 'fin@artpark.in', email_confirmed_at: CONFIRMED_AT };
+
+    for (const token of ['tok-out', 'tok-fin']) {
+      const res = await handoff(token);
+      expect(res.status).toBe(403);
+      expect(body<ErrorBody>(res).error).toEqual({
+        code: 'NO_PORTAL_ACCESS',
+        message: NO_HIRING_ACCESS,
+      });
+    }
+    expect(auditCount('identity.login_denied')).toBe(0);
+    expect(count(ctx.db, 'users')).toBe(1);
+    expect(count(ctx.db, 'candidates')).toBe(0);
+  });
+
+  it('a token Supabase rejects → 401', async () => {
+    const res = await handoff('tok-bad');
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid or expired sign-in',
+    });
+    expect(outbound(handoffFetch).map((call) => call.url)).toEqual([
+      `${SUPABASE_URL}/auth/v1/user`,
+    ]);
+  });
+
+  it('the HR-issued password (identity grant refused) → a code for that staff session', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+
+    const issued = await handoffPassword('HR@artpark.in', HR_PASSWORD);
+    expect(issued.status).toBe(200);
+    expect(outbound(handoffFetch).map((call) => call.url)).toEqual([TOKEN_URL, PROVISION_URL]);
+
+    const res = await redeem(body<HandoffCode>(issued).code);
+    expect(res.status).toBe(200);
+    const redeemed = body<{ session: AuthSession; email: string }>(res);
+    expect(redeemed.email).toBe(HR_EMAIL);
+    expect(redeemed.session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+  });
+
+  it('the identity password of a staff member → a code', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr' });
+    identities[HR_EMAIL] = { id: 'idp-hr', password: IDENTITY_PASSWORD };
+
+    const issued = await handoffPassword(HR_EMAIL, IDENTITY_PASSWORD);
+    expect(issued.status).toBe(200);
+    const redeemed = body<{ session: AuthSession }>(await redeem(body<HandoffCode>(issued).code));
+    expect(redeemed.session.principal).toMatchObject({ persona: 'hr', userId: 'u_hr' });
+  });
+
+  it('a wrong password → 401 and no code', async () => {
+    seedUser(ctx.db, { id: 'u_hr', email: HR_EMAIL, persona: 'hr', password: HR_PASSWORD });
+
+    const res = await handoffPassword(HR_EMAIL, 'Wrong#Pass1');
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid email or password',
+    });
+    expect(body<Partial<HandoffCode>>(res).code).toBeUndefined();
+  });
+
+  it('an unknown code → 401', async () => {
+    const res = await redeem('not-a-real-code');
+    expect(res.status).toBe(401);
+    expect(body<ErrorBody>(res).error).toEqual(EXPIRED);
+  });
+
+  it.each<[string, object]>([
+    ['/auth/handoff', {}],
+    ['/auth/handoff', { accessToken: '' }],
+    ['/auth/handoff', { accessToken: 'tok', portal: 'hiring' }],
+    ['/auth/handoff/password', {}],
+    ['/auth/handoff/password', { email: 'not-an-email', password: 'x' }],
+    ['/auth/handoff/password', { email: HR_EMAIL, password: '' }],
+    ['/auth/handoff/redeem', {}],
+    ['/auth/handoff/redeem', { code: '' }],
+    ['/auth/handoff/redeem', { code: 'x'.repeat(201) }],
+    ['/auth/handoff/redeem', { code: 'abc', email: HR_EMAIL }],
+  ])(
+    '%s rejects a malformed body %j with 400 before contacting Supabase',
+    async (path, payload) => {
+      const res = await request(ctx.app).post(`${BASE}${path}`).send(payload);
+      expect(res.status).toBe(400);
+      expect(body<ErrorBody>(res).error.code).toBe('VALIDATION_ERROR');
+      expect(handoffFetch).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('GET /auth/apply-portals (hiring portal role switcher)', () => {
+  let ctx: TestContext;
+  let portalsFetch: Mock<typeof fetch>;
+  beforeEach(() => {
+    ctx = makeTestContext();
+    idp.provision = { enabled: true, url: IDENTITY_API_URL, key: PROVISION_KEY };
+    portalsFetch = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json({ roles: ['leadership', 'admin'] })),
+    );
+    vi.stubGlobal('fetch', portalsFetch);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    idp.provision = { enabled: false };
+    ctx.db.close();
+  });
+
+  function portals(token?: string) {
+    const req = request(ctx.app).get(`${BASE}/auth/apply-portals`);
+    return token ? req.set('Authorization', `Bearer ${token}`) : req;
+  }
+
+  it("asks the identity API for the member's apply portals, by email, with the provisioning key", async () => {
+    seedUser(ctx.db, { id: 'u_hm', email: 'hm@artpark.in', persona: 'hiring_manager' });
+    const res = await portals(tokenFor('hiring_manager', 'u_hm'));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ roles: ['leadership', 'admin'] });
+    const [url, init] = portalsFetch.mock.calls[0] ?? [];
+    expect(String(url)).toBe(`${IDENTITY_API_URL}/auth/provision/portals`);
+    expect(new Headers(init?.headers).get('x-provision-key')).toBe(PROVISION_KEY);
+    expect(JSON.parse(String(init?.body))).toEqual({ email: 'hm@artpark.in' });
+  });
+
+  it('identity API down, or a candidate → no portals; no token → 401', async () => {
+    seedUser(ctx.db, { id: 'u_hm', email: 'hm@artpark.in', persona: 'hiring_manager' });
+    portalsFetch.mockResolvedValueOnce(Response.json({ error: 'boom' }, { status: 502 }));
+    expect((await portals(tokenFor('hiring_manager', 'u_hm'))).body).toEqual({ roles: [] });
+    expect((await portals(tokenFor('candidate', 'c_1'))).body).toEqual({ roles: [] });
+    expect((await portals()).status).toBe(401);
   });
 });
 
@@ -532,86 +898,47 @@ describe('refresh + me', () => {
   let ctx: TestContext;
   beforeEach(() => {
     ctx = makeTestContext();
-    seedUser(ctx.db, {
-      id: 'u_hr',
-      email: 'hr@artpark.in',
-      persona: 'hr',
-      password: 'artpark-dev',
-    });
   });
   afterEach(() => {
     ctx.db.close();
   });
 
-  it('refresh with a valid token → a new AuthSession + token.refresh audit', async () => {
-    const login = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/hr/login`)
-        .send({ email: 'hr@artpark.in', password: 'artpark-dev' }),
-    );
+  function auditRows(action: string) {
+    return ctx.db
+      .prepare('SELECT actor_id, persona FROM audit_log WHERE action = ? ORDER BY created_at')
+      .all(action) as { actor_id: string; persona: string }[];
+  }
+
+  it('refresh with a valid token → a new session that authenticates /auth/me as the same subject', async () => {
     const res = await request(ctx.app)
       .post(`${BASE}/auth/refresh`)
-      .set('Authorization', `Bearer ${login.token}`);
+      .set('Authorization', `Bearer ${tokenFor('hr', 'u_hr')}`);
     expect(res.status).toBe(200);
-    expect(body<AuthSession>(res).principal.persona).toBe('hr');
-    expect(auditActions(ctx.db)).toContain('token.refresh');
-  });
+    const refreshed = body<AuthSession>(res);
+    expect(refreshed.principal.persona).toBe('hr');
+    expect(auditRows('token.refresh')).toEqual([{ actor_id: 'u_hr', persona: 'hr' }]);
 
-  it('the refreshed token actually authenticates a subsequent /auth/me call (hr, same subject)', async () => {
-    const login = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/hr/login`)
-        .send({ email: 'hr@artpark.in', password: 'artpark-dev' }),
-    );
-    const refreshed = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/refresh`)
-        .set('Authorization', `Bearer ${login.token}`),
-    );
-    expect(refreshed.token).toBeTruthy();
-    // The NEW token is honoured downstream and resolves to the same principal.
     const me = await request(ctx.app)
       .get(`${BASE}/auth/me`)
       .set('Authorization', `Bearer ${refreshed.token}`);
     expect(me.status).toBe(200);
-    expect(body<Principal>(me).userId).toBe('u_hr');
-    expect(body<Principal>(me).persona).toBe('hr');
+    expect(body<Principal>(me)).toMatchObject({ persona: 'hr', userId: 'u_hr' });
   });
 
   it('a CANDIDATE can refresh, and the refreshed token authenticates /auth/me as that candidate', async () => {
-    // Establish a candidate session via the OTP flow.
-    const reqRes = await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/request`)
-      .send({ email: 'cref@example.com' });
-    expect(reqRes.status).toBe(200);
-    // `/ops/outbox` redacts OTP bodies now — read the plaintext straight from the DB row.
-    const code = latestOtpForEmail(ctx.db, 'cref@example.com')?.body?.match(/\d{6}/)?.[0] ?? '';
-    const login = body<AuthSession>(
-      await request(ctx.app)
-        .post(`${BASE}/auth/candidate/otp/verify`)
-        .send({ email: 'cref@example.com', code }),
-    );
-
     const refreshed = body<AuthSession>(
       await request(ctx.app)
         .post(`${BASE}/auth/refresh`)
-        .set('Authorization', `Bearer ${login.token}`),
+        .set('Authorization', `Bearer ${tokenFor('candidate', 'c_ref')}`),
     );
-    expect(refreshed.principal.persona).toBe('candidate');
-    expect(refreshed.principal.candidateId).toBe(login.principal.candidateId);
+    expect(refreshed.principal).toMatchObject({ persona: 'candidate', candidateId: 'c_ref' });
 
     const me = await request(ctx.app)
       .get(`${BASE}/auth/me`)
       .set('Authorization', `Bearer ${refreshed.token}`);
     expect(me.status).toBe(200);
-    expect(body<Principal>(me).candidateId).toBe(login.principal.candidateId);
-
-    // The refresh was audited against the candidate subject.
-    const rows = auditRows(ctx.db, 'token.refresh');
-    expect(rows.at(-1)).toMatchObject({
-      actor_id: login.principal.candidateId,
-      persona: 'candidate',
-    });
+    expect(body<Principal>(me).candidateId).toBe('c_ref');
+    expect(auditRows('token.refresh')).toEqual([{ actor_id: 'c_ref', persona: 'candidate' }]);
   });
 
   it('refresh without a token → 401', async () => {
@@ -624,31 +951,5 @@ describe('refresh + me', () => {
       .get(`${BASE}/auth/me`)
       .set('Authorization', 'Bearer not.a.jwt');
     expect(bad.status).toBe(401);
-  });
-});
-
-describe('GET /ops/outbox', () => {
-  let ctx: TestContext;
-  beforeEach(() => {
-    ctx = makeTestContext();
-  });
-  afterEach(() => {
-    ctx.db.close();
-  });
-
-  it('lists outbox messages newest-first with the contract shape', async () => {
-    await request(ctx.app)
-      .post(`${BASE}/auth/candidate/otp/request`)
-      .send({ email: 'a@example.com' });
-    const res = await request(ctx.app).get(`${BASE}/ops/outbox`);
-    expect(res.status).toBe(200);
-    const messages = body<OutboxMessage[]>(res);
-    expect(messages.length).toBe(1);
-    expect(messages[0]).toMatchObject({ to: 'a@example.com', kind: 'otp' });
-    expect(messages[0]?.id).toBeTruthy();
-    expect(messages[0]?.createdAt).toBeTruthy();
-    // The OTP plaintext is redacted from the listing (the code lives only in the DB row /
-    // /ops/dev/latest-otp), so no live code can be scraped from the unauthenticated outbox.
-    expect(messages[0]?.body).toBeUndefined();
   });
 });

@@ -1,16 +1,17 @@
 /**
- * HR auth context for the Hiring Engine (v1).
+ * HR auth context for the Hiring Engine.
  *
- * Real auth (task 1.A.1): `signIn(email, password)` calls `POST /auth/hr/login` and stores the
- * returned `AuthSession` (JWT + Principal). The client's capabilities come STRAIGHT FROM the
- * server's Principal — the UI only mirrors the CAN map, it never invents permissions (invariant #8).
- * The bearer token is pushed into the api-client so every subsequent request is authenticated.
+ * Single login (contract 1.24.0): the SignIn screen signs in against the shared ARTPARK identity and
+ * exchanges it at `POST /auth/session`; `signIn(session, email)` adopts the returned `AuthSession`
+ * (JWT + Principal). The client's capabilities come STRAIGHT FROM the server's Principal — the UI only
+ * mirrors the CAN map, it never invents permissions (invariant #8). The bearer token is pushed into
+ * the api-client so every subsequent request is authenticated. The session lives in memory only.
  *
- * v1 enables only the `hr` persona server-side; a non-HR login is rejected there with 401/403.
+ * The server decides who gets in: an account without a staff row is refused (403) at the exchange.
  */
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { Persona, Principal } from '@artpark/shared-types';
-import { apiClient, setAuthToken } from '../lib/apiClient.js';
+import type { AuthSession, Persona, Principal } from '@artpark/shared-types';
+import { setAuthToken } from '../lib/apiClient.js';
 
 /** Coarse capabilities — the vocabulary of the server-side CAN map (`server/src/auth/principal.ts`). */
 export type Capability =
@@ -139,34 +140,14 @@ export const HM_USER: AuthUser = {
   ],
 };
 
-export type SignInResult = { ok: true } | { ok: false; message: string };
-
-/**
- * Read the `email` claim from a Google ID token WITHOUT verifying it — purely to label the avatar/name
- * in the UI. Safety is not a concern here: the server independently verifies the same token at
- * POST /auth/google and derives the persona/capabilities we actually trust; this is display-only and
- * falls back to an empty string on any parse failure.
- */
-function emailFromIdToken(idToken: string): string {
-  try {
-    const payload = idToken.split('.')[1];
-    if (!payload) return '';
-    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as {
-      email?: string;
-    };
-    return json.email ?? '';
-  } catch {
-    return '';
-  }
-}
-
 interface AuthState {
   user: AuthUser | null;
   token: string | null;
-  /** Calls POST /auth/hr/login; returns a typed result (never throws). */
-  signIn: (email: string, password: string) => Promise<SignInResult>;
-  /** Exchanges a Google ID token at POST /auth/google; returns a typed result (never throws). */
-  signInWithGoogle: (idToken: string) => Promise<SignInResult>;
+  /**
+   * Adopt a session issued by `POST /auth/session`. `email` is the signed-in identity's address — it
+   * labels the avatar/name (the session carries no name).
+   */
+  signIn: (session: AuthSession, email: string) => void;
   signOut: () => void;
   can: (capability: Capability) => boolean;
 }
@@ -191,41 +172,10 @@ export function AuthProvider({
     () => ({
       user,
       token,
-      signIn: async (email, password) => {
-        const res = await apiClient.POST('/auth/hr/login', { body: { email, password } });
-        if (!res.ok) {
-          const message =
-            res.status === 401
-              ? 'Incorrect email or password.'
-              : res.status === 429
-                ? 'Too many attempts. Please wait and try again.'
-                : (res.error.message ?? 'Sign-in failed. Please try again.');
-          return { ok: false, message };
-        }
-        const nextUser = userFromPrincipal(res.data.principal, email);
-        setAuthToken(res.data.token);
-        setToken(res.data.token);
-        setUser(nextUser);
-        return { ok: true };
-      },
-      signInWithGoogle: async (idToken) => {
-        const res = await apiClient.POST('/auth/google', { body: { idToken } });
-        if (!res.ok) {
-          const message =
-            res.status === 401
-              ? 'This Google account is not authorized for staff access.'
-              : res.status === 429
-                ? 'Too many attempts. Please wait and try again.'
-                : res.status === 503
-                  ? 'Google sign-in is not configured.'
-                  : (res.error.message ?? 'Sign-in failed. Please try again.');
-          return { ok: false, message };
-        }
-        const nextUser = userFromPrincipal(res.data.principal, emailFromIdToken(idToken));
-        setAuthToken(res.data.token);
-        setToken(res.data.token);
-        setUser(nextUser);
-        return { ok: true };
+      signIn: (session, email) => {
+        setAuthToken(session.token);
+        setToken(session.token);
+        setUser(userFromPrincipal(session.principal, email));
       },
       signOut: () => {
         setAuthToken(null);

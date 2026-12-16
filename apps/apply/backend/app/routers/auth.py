@@ -26,10 +26,12 @@ Security notes
 # Same gotcha as routers/support.py.
 
 import contextlib
+import hmac
 import logging
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Header, Request, status
 from fastapi.responses import JSONResponse
 
 from ..config import settings
@@ -38,6 +40,10 @@ from ..models.auth import (
     OTPRequest,
     OTPVerify,
     PasswordSignIn,
+    ProvisionPortalsRequest,
+    ProvisionPortalsResponse,
+    ProvisionRequest,
+    ProvisionResponse,
     RefreshRequest,
     SetPassword,
     SimpleOK,
@@ -185,7 +191,11 @@ async def request_otp(payload: OTPRequest, request: Request):
     # profiles.track on first signup. For existing users this `data` is
     # ignored — track is locked once set.
     options: dict = {"should_create_user": True}
-    if payload.track:
+    if payload.app:
+        # Careers portal sign-in (single login). Not an application, so the
+        # intake-closed gates below don't apply.
+        options["data"] = {"signup_app": payload.app}
+    elif payload.track:
         options["data"] = {"track": payload.track}
         # Track intake closed → do not create NEW accounts via that track's
         # signup path. `should_create_user: False` only blocks brand-new
@@ -547,7 +557,9 @@ async def set_password(
                 "same_password",
                 "New password should be different from your current password.",
             )
-        if "weak" in msg or ("password" in msg and "must" in msg):
+        # The admin API words it "Password should contain at least one
+        # character of each: …" / "Password should be at least 8 characters".
+        if "weak" in msg or ("password" in msg and ("must" in msg or "should" in msg)):
             return _error(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 "weak_password",
@@ -643,3 +655,122 @@ async def patch_my_track(
         )
 
     return TrackUpdateResponse(ok=True, track=new_track)
+
+
+# ─── Backend-issued identities for the HR hiring portal ─────────
+#
+# Hiring staff (HR admins, TIR hiring managers) are issued by the HR service,
+# never self-signed-up. On a staff member's first single-login sign-in the HR
+# service calls this with the shared HR_PROVISION_KEY so the account exists in
+# this Supabase project. A narrow server-to-server door: it can create an
+# account, and it never changes or reveals anything about an existing one
+# beyond its id and which staff portals it can open (for the hiring portal's
+# role switcher).
+
+STAFF_PORTAL_ROLES = ("leadership", "reviewer", "admin", "jury", "founder")
+
+
+def _find_user_id_by_email(admin, email: str) -> str | None:
+    rows = (admin.table("profiles").select("id").eq("email", email)
+            .limit(1).execute().data or [])
+    return rows[0]["id"] if rows else None
+
+
+def _provision_key_error(sent: str | None):
+    """The error response for a disabled/missing/wrong provisioning key, else None."""
+    expected = settings.hr_provision_key
+    if not expected:
+        return _error(status.HTTP_503_SERVICE_UNAVAILABLE, "provision_disabled",
+                      "Identity provisioning is not configured.")
+    if not sent or not hmac.compare_digest(sent.encode(), expected.encode()):
+        return _error(status.HTTP_403_FORBIDDEN, "forbidden", "Invalid provisioning key.")
+    return None
+
+
+@router.post("/provision/portals", response_model=ProvisionPortalsResponse)
+async def provision_portals(
+    payload: ProvisionPortalsRequest,
+    x_provision_key: Annotated[str | None, Header()] = None,
+):
+    denied = _provision_key_error(x_provision_key)
+    if denied:
+        return denied
+    admin = get_admin_client()
+    user_id = _find_user_id_by_email(admin, payload.email.lower().strip())
+    if not user_id:
+        return ProvisionPortalsResponse(roles=[])
+    rows = (admin.table("user_roles").select("role").eq("user_id", user_id)
+            .execute().data or [])
+    held = {row["role"] for row in rows}
+    return ProvisionPortalsResponse(roles=[r for r in STAFF_PORTAL_ROLES if r in held])
+
+
+@router.post("/provision", response_model=ProvisionResponse)
+async def provision_identity(
+    payload: ProvisionRequest,
+    request: Request,
+    x_provision_key: Annotated[str | None, Header()] = None,
+):
+    denied = _provision_key_error(x_provision_key)
+    if denied:
+        return denied
+
+    email = payload.email.lower().strip()
+    req_id = _new_request_id()
+    admin = get_admin_client()
+
+    existing = _find_user_id_by_email(admin, email)
+    if existing:
+        return ProvisionResponse(id=existing, created=False, password_copied=False)
+
+    def _create(password: str | None):
+        attrs: dict = {
+            "email": email,
+            "email_confirm": True,
+            "user_metadata": {"signup_app": "hiring"},
+            "app_metadata": {"password_set": password is not None},
+        }
+        if password is not None:
+            attrs["password"] = password
+        return admin.auth.admin.create_user(attrs)
+
+    password_copied = payload.password is not None
+    try:
+        try:
+            created = _create(payload.password)
+        except Exception as exc:
+            msg = str(exc).lower()
+            if payload.password is None or not (
+                "weak" in msg or ("password" in msg and ("should" in msg or "must" in msg))
+            ):
+                raise
+            # The old HR password fails this project's password policy. Issue
+            # the account without it; the HR service keeps honouring the old
+            # password until the member sets a compliant one.
+            created = _create(None)
+            password_copied = False
+    except Exception:
+        # Lost a race with a concurrent provision / sign-up for the same email.
+        user_id = _find_user_id_by_email(admin, email)
+        if user_id:
+            return ProvisionResponse(id=user_id, created=False, password_copied=False)
+        log.exception("auth.provision failed", extra={"ref": req_id})
+        return _error(status.HTTP_502_BAD_GATEWAY, "provision_failed",
+                      f"Could not issue the account (ref {req_id}).")
+
+    user_id = created.user.id
+    try:
+        admin.table("audit_logs").insert(
+            {
+                "user_id": user_id,
+                "action": "auth.provisioned",
+                "metadata": {"request_id": req_id, "source": "hr_hiring",
+                             "password_copied": password_copied},
+                "ip_address": request.client.host if request.client else None,
+                "user_agent": request.headers.get("user-agent"),
+            }
+        ).execute()
+    except Exception:
+        log.warning("auth.provision audit insert failed", extra={"ref": req_id})
+
+    return ProvisionResponse(id=user_id, created=True, password_copied=password_copied)
