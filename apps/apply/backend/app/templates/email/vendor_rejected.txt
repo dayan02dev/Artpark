@@ -1,0 +1,12 @@
+{% extends "base.txt" %}
+{% block content %}We couldn't approve the registration for {{ legal_name }} yet.
+
+Hello {{ contact_name }}, our procurement team reviewed your vendor registration and needs a few changes before it can be approved:
+
+{{ reason }}
+
+Sign in, update your details or documents, and resubmit. We'll review it again and email you.
+
+  {{ signin_url }}
+
+— The ARTPARK procurement team{% endblock %}

@@ -609,6 +609,103 @@ class EmailService:
             to=[to], subject="Your ARTPARK jury portal access", html=html, text=text,
         )
 
+    # ── Tender portal (services/tenders.py wraps every call best-effort) ──
+
+    def send_vendor_registration_received(
+        self, *, to: list[str], contact_name: str, legal_name: str, status_url: str,
+    ) -> dict[str, str]:
+        """Vendor: the registration is in and awaits review."""
+        html, text = self._render_pair(
+            "vendor_registration_received",
+            {"contact_name": contact_name or "there", "legal_name": legal_name,
+             "status_url": status_url},
+        )
+        return self.send_raw(
+            to=to, subject="We've received your ARTPARK vendor registration",
+            html=html, text=text,
+        )
+
+    def send_vendor_approved(
+        self, *, to: list[str], contact_name: str, legal_name: str,
+        signin_url: str, note: str | None = None,
+    ) -> dict[str, str]:
+        """Vendor: approved; they can now see open tenders and bid."""
+        html, text = self._render_pair(
+            "vendor_approved",
+            {"contact_name": contact_name or "there", "legal_name": legal_name,
+             "signin_url": signin_url, "note": note},
+        )
+        return self.send_raw(
+            to=to, subject="Your ARTPARK vendor registration is approved",
+            html=html, text=text,
+        )
+
+    def send_vendor_rejected(
+        self, *, to: list[str], contact_name: str, legal_name: str,
+        reason: str, signin_url: str,
+    ) -> dict[str, str]:
+        """Vendor: not approved yet — the reason, and how to fix and resubmit."""
+        html, text = self._render_pair(
+            "vendor_rejected",
+            {"contact_name": contact_name or "there", "legal_name": legal_name,
+             "reason": reason, "signin_url": signin_url},
+        )
+        return self.send_raw(
+            to=to, subject="Action needed on your ARTPARK vendor registration",
+            html=html, text=text,
+        )
+
+    def send_vendor_bid_received(
+        self, *, to: list[str], contact_name: str, legal_name: str,
+        tender_title: str, tender_no: str | None, files: list[dict],
+        quoted_amount: str | None, submitted_at: str | None, bid_due: str | None,
+        tender_url: str, resubmitted: bool,
+    ) -> dict[str, str]:
+        """Vendor: receipt for a (re)submitted bid, listing the files."""
+        html, text = self._render_pair(
+            "vendor_bid_received",
+            {"contact_name": contact_name or "there", "legal_name": legal_name,
+             "tender_title": tender_title, "tender_no": tender_no, "files": files,
+             "quoted_amount": quoted_amount, "submitted_at": submitted_at,
+             "bid_due": bid_due, "tender_url": tender_url, "resubmitted": resubmitted},
+        )
+        verb = "updated" if resubmitted else "received"
+        return self.send_raw(
+            to=to, subject=f"Bid {verb} — {tender_title}", html=html, text=text,
+        )
+
+    def send_tender_admin_vendor_registration(
+        self, *, to: list[str], vendor: dict, review_url: str, resubmitted: bool,
+    ) -> dict[str, str]:
+        """Tender admins: a vendor registered (or resubmitted after a rejection)."""
+        html, text = self._render_pair(
+            "tender_admin_vendor_registration",
+            {"vendor": vendor, "review_url": review_url, "resubmitted": resubmitted},
+        )
+        prefix = "Vendor registration resubmitted" if resubmitted else "New vendor registration"
+        return self.send_raw(
+            to=to, subject=f"{prefix} — {vendor.get('legal_name') or 'vendor'}",
+            html=html, text=text,
+        )
+
+    def send_tender_admin_new_bid(
+        self, *, to: list[str], tender_title: str, tender_no: str | None,
+        vendor_name: str, files: list[dict], quoted_amount: str | None,
+        review_url: str, resubmitted: bool,
+    ) -> dict[str, str]:
+        """Tender admins: a vendor submitted (or replaced) a bid."""
+        html, text = self._render_pair(
+            "tender_admin_new_bid",
+            {"tender_title": tender_title, "tender_no": tender_no,
+             "vendor_name": vendor_name, "files": files,
+             "quoted_amount": quoted_amount, "review_url": review_url,
+             "resubmitted": resubmitted},
+        )
+        prefix = "Bid updated" if resubmitted else "New bid"
+        return self.send_raw(
+            to=to, subject=f"{prefix}: {tender_title} — {vendor_name}", html=html, text=text,
+        )
+
 
 # ── Copy helpers (module-level so tests can import + diff against them) ─
 
@@ -641,6 +738,14 @@ _ROLE_COPY: dict[str, tuple[str, str]] = {
     "applicant": (
         "Applicant",
         "Continue your application via the apply portal.",
+    ),
+    "tender_admin": (
+        "Tender Admin",
+        "Issue tenders from their PDF, publish them on artpark.in/tenders, review vendor registrations and see every bid.",
+    ),
+    "vendor": (
+        "Vendor",
+        "See open ARTPARK tenders and submit or update your bids from the vendor portal.",
     ),
 }
 

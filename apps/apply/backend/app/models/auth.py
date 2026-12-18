@@ -10,12 +10,14 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 # Track values match the CHECK constraint on profiles.track.
 TrackValue = Literal["tir", "sip"]
 
-# The other ARTPARK portal whose applicants sign up through this identity API
-# (single login, Phase 1). Their accounts live in this Supabase project; their
-# portal data lives in the HR service, which exchanges our access token for
-# its own session. Hiring staff never self-sign-up: the HR service issues
-# their accounts through POST /auth/provision.
-PortalApp = Literal["careers"]
+# The other ARTPARK portals whose users sign up through this identity API
+# (single login). "careers": applicants of the HR careers portal — their
+# accounts live in this Supabase project; their portal data lives in the HR
+# service, which exchanges our access token for its own session. Hiring staff
+# never self-sign-up: the HR service issues their accounts through
+# POST /auth/provision. "vendor": suppliers registering for tenders from
+# www.artpark.in/tenders (migration 048).
+PortalApp = Literal["careers", "vendor"]
 
 
 # ─── Request bodies ─────────────────────────────────────────────
@@ -27,9 +29,10 @@ class OTPRequest(BaseModel):
     # handle_new_user() trigger to populate profiles.track. For existing
     # users this field is ignored — track is locked once set.
     track: TrackValue | None = None
-    # Set by the careers portal. Its sign-ups are not applications, so the
-    # TIR/VIP intake gates don't apply: the account is always creatable.
-    # Stamped into user_metadata.signup_app on first signup; `track` is ignored.
+    # Set by the careers portal and the vendor registration flow. Those
+    # sign-ups are not applications, so the TIR/VIP intake gates don't apply:
+    # the account is always creatable. Stamped into user_metadata.signup_app on
+    # first signup; `track` is ignored.
     app: PortalApp | None = None
 
 

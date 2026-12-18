@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}We've received your ARTPARK vendor registration{% endblock %}
+{% block header_sublabel %}Vendor registration{% endblock %}
+{% block content %}
+<div style="font-family:'Open Sans',Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:#8a86a0;margin-bottom:10px;">Registration received</div>
+<div style="font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:700;font-size:22px;line-height:1.25;letter-spacing:-0.01em;color:#242424;margin:0 0 14px;">Thank you for registering, {{ contact_name }}.</div>
+<p style="margin:0 0 14px;">We've received the vendor registration for <strong>{{ legal_name }}</strong>. Our procurement team will review your details and documents, and we'll email you as soon as it is approved.</p>
+<p style="margin:0 0 22px;">Once approved, you can sign in with this email address to see open ARTPARK tenders and submit bids. You can check the status of your registration at any time:</p>
+<a href="{{ status_url }}" style="display:inline-block;background:#3213b7;color:#ffffff;text-decoration:none;font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:600;font-size:14px;padding:11px 20px;">Check registration status &nbsp;→</a>
+<p style="margin:24px 0 0;color:#5a5a66;">— The ARTPARK procurement team</p>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.txt" %}
+{% block content %}{{ "Bid updated" if resubmitted else "New bid" }}: {{ tender_title }}{% if tender_no %} ({{ tender_no }}){% endif %}
+
+{{ vendor_name }} {{ "replaced their bid" if resubmitted else "submitted a bid" }} on this tender.
+
+{% for f in files %}  {{ f.label }}: {{ f.name }}
+{% endfor %}{% if quoted_amount %}  Quoted amount: {{ quoted_amount }}
+{% endif %}
+See all bids: {{ review_url }}
+
+— ARTPARK OS{% endblock %}

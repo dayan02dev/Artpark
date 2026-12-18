@@ -1,0 +1,13 @@
+{% extends "base.txt" %}
+{% block content %}{{ "Bid updated" if resubmitted else "Bid received" }}: {{ tender_title }}
+
+Hello {{ contact_name }}, we've {{ "received the updated" if resubmitted else "received the" }} bid from {{ legal_name }}{% if tender_no %} for tender {{ tender_no }}{% endif %}{% if submitted_at %} on {{ submitted_at }}{% endif %}.
+
+{% for f in files %}  {{ f.label }}: {{ f.name }}
+{% endfor %}{% if quoted_amount %}  Quoted amount: {{ quoted_amount }}
+{% endif %}
+{% if bid_due %}You can replace or withdraw this bid until {{ bid_due }}.{% else %}You can replace or withdraw this bid while the tender is open.{% endif %}
+
+View your bid: {{ tender_url }}
+
+— The ARTPARK procurement team{% endblock %}

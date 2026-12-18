@@ -1,0 +1,10 @@
+{% extends "base.txt" %}
+{% block content %}{{ "Vendor registration resubmitted" if resubmitted else "New vendor registration" }}: {{ vendor.legal_name }}
+
+{% if resubmitted %}This vendor updated their registration after it was sent back, and it is waiting for your review again.{% else %}A new vendor registered on artpark.in/tenders and is waiting for your review.{% endif %}
+
+{% for label, value in [("Entity type", vendor.entity_type), ("GSTIN", vendor.gstin), ("PAN", vendor.pan), ("Location", vendor.location), ("Categories", vendor.categories), ("Udyam (MSME)", vendor.msme_udyam), ("DPIIT", vendor.dpiit_number), ("Contact", vendor.contact_name), ("Email", vendor.contact_email), ("Phone", vendor.contact_phone)] %}{% if value %}  {{ label }}: {{ value }}
+{% endif %}{% endfor %}
+Review the registration: {{ review_url }}
+
+— ARTPARK OS{% endblock %}

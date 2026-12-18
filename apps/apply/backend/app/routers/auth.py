@@ -192,8 +192,8 @@ async def request_otp(payload: OTPRequest, request: Request):
     # ignored — track is locked once set.
     options: dict = {"should_create_user": True}
     if payload.app:
-        # Careers portal sign-in (single login). Not an application, so the
-        # intake-closed gates below don't apply.
+        # Careers portal or tender-vendor sign-in (single login). Not an
+        # application, so the intake-closed gates below don't apply.
         options["data"] = {"signup_app": payload.app}
     elif payload.track:
         options["data"] = {"track": payload.track}

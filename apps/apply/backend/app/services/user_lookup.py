@@ -30,18 +30,19 @@ def get_contact(sb, user_id: str) -> dict | None:
 
 def get_admin_emails(sb) -> list[str]:
     """Distinct emails of all users holding the `admin` role. Empty list on error."""
+    return get_role_emails(sb, "admin")
+
+
+def get_role_emails(sb, role: str) -> list[str]:
+    """Distinct emails of all users holding `role` (user_roles → profiles).
+    Empty list on error."""
     try:
-        rows = sb.table("user_roles").select("user_id").eq("role", "admin").execute().data or []
+        rows = sb.table("user_roles").select("user_id").eq("role", role).execute().data or []
         ids = list({r["user_id"] for r in rows if r.get("user_id")})
         if not ids:
             return []
         profs = sb.table("profiles").select("id, email").in_("id", ids).execute().data or []
-        emails = [p["email"] for p in profs if p.get("email")]
-        seen, out = set(), []
-        for e in emails:
-            if e not in seen:
-                seen.add(e); out.append(e)
-        return out
+        return list(dict.fromkeys(p["email"] for p in profs if p.get("email")))
     except Exception:  # noqa: BLE001
-        log.warning("get_admin_emails failed", exc_info=True)
+        log.warning("get_role_emails failed for %s", role, exc_info=True)
         return []

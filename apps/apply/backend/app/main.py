@@ -55,6 +55,9 @@ from .routers import (
     sip_milestone_files,
     sip_resume,
     support,
+    tender_admin,
+    tenders_public,
+    vendor,
     waitlist,
 )
 from .routers import founder as founder_router
@@ -195,6 +198,10 @@ app.include_router(jury_invites.router)
 app.include_router(jury.router)
 app.include_router(ic_documents.router)
 app.include_router(academic_profiles.router)
+# Tender portal (www.artpark.in/tenders reads the public routes)
+app.include_router(tenders_public.router)
+app.include_router(vendor.router)
+app.include_router(tender_admin.router)
 
 log.info(
     "app ready",

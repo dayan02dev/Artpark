@@ -1,0 +1,10 @@
+{% extends "base.txt" %}
+{% block content %}{{ legal_name }} is now a registered ARTPARK vendor.
+
+Hello {{ contact_name }}, your vendor registration has been approved. Sign in with your email address and password (or a one-time code) to see open tenders and submit your bids online.
+{% if note %}
+{{ note }}
+{% endif %}
+Sign in: {{ signin_url }}
+
+— The ARTPARK procurement team{% endblock %}

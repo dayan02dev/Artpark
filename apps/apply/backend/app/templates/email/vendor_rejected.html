@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Action needed on your ARTPARK vendor registration{% endblock %}
+{% block header_sublabel %}Vendor registration{% endblock %}
+{% block content %}
+<div style="font-family:'Open Sans',Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:#8a86a0;margin-bottom:10px;">Action needed</div>
+<div style="font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:700;font-size:22px;line-height:1.25;letter-spacing:-0.01em;color:#242424;margin:0 0 14px;">We couldn't approve the registration for {{ legal_name }} yet.</div>
+<p style="margin:0 0 8px;">Hello {{ contact_name }}, our procurement team reviewed your vendor registration and needs a few changes before it can be approved:</p>
+<div style="background:#f6f6f8;border:1px solid #e4e2ee;padding:14px 16px;margin:4px 0 20px;white-space:pre-wrap;font-size:14px;line-height:1.55;color:#242424;">{{ reason }}</div>
+<p style="margin:0 0 22px;">Sign in, update your details or documents, and resubmit. We'll review it again and email you.</p>
+<a href="{{ signin_url }}" style="display:inline-block;background:#3213b7;color:#ffffff;text-decoration:none;font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:600;font-size:14px;padding:11px 20px;">Sign in and update &nbsp;→</a>
+<p style="margin:24px 0 0;color:#5a5a66;">— The ARTPARK procurement team</p>
+{% endblock %}

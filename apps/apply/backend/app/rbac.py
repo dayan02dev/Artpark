@@ -76,6 +76,17 @@ ROLE_CAPABILITIES: dict[str, Set[str]] = {
         "manage_ic_documents",
         "generate_vip_memo",
     },
+    # Tender portal (migration 048). tender_admin is staff: issues tenders and
+    # reviews vendor registrations. vendor is an external supplier account;
+    # vendor_self gates its own tenders and bids (registering only needs a
+    # signed-in account, since registering is what grants the role).
+    "tender_admin": {
+        "manage_tenders",
+        "review_vendors",
+    },
+    "vendor": {
+        "vendor_self",
+    },
 }
 
 

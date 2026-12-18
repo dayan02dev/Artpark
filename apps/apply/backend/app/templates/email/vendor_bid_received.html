@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Bid {{ "updated" if resubmitted else "received" }} — {{ tender_title }}{% endblock %}
+{% block header_sublabel %}Tenders{% endblock %}
+{% block content %}
+<div style="font-family:'Open Sans',Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:#8a86a0;margin-bottom:10px;">{{ "Bid updated" if resubmitted else "Bid received" }}</div>
+<div style="font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:700;font-size:22px;line-height:1.25;letter-spacing:-0.01em;color:#242424;margin:0 0 14px;">{{ tender_title }}</div>
+<p style="margin:0 0 14px;">Hello {{ contact_name }}, we've {{ "received the updated" if resubmitted else "received the" }} bid from <strong>{{ legal_name }}</strong>{% if tender_no %} for tender <strong>{{ tender_no }}</strong>{% endif %}{% if submitted_at %} on {{ submitted_at }}{% endif %}.</p>
+<table role="presentation" cellpadding="8" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;font-size:13px;margin:0 0 18px;">
+{% for f in files %}  <tr>
+    <td style="border:1px solid #e4e2ee;background:#f6f6f8;width:140px;color:#5a5a66;vertical-align:top;">{{ f.label }}</td>
+    <td style="border:1px solid #e4e2ee;">{{ f.name }}</td>
+  </tr>
+{% endfor %}{% if quoted_amount %}  <tr>
+    <td style="border:1px solid #e4e2ee;background:#f6f6f8;width:140px;color:#5a5a66;">Quoted amount</td>
+    <td style="border:1px solid #e4e2ee;">{{ quoted_amount }}</td>
+  </tr>
+{% endif %}</table>
+<p style="margin:0 0 22px;">{% if bid_due %}You can replace or withdraw this bid until {{ bid_due }}.{% else %}You can replace or withdraw this bid while the tender is open.{% endif %}</p>
+<a href="{{ tender_url }}" style="display:inline-block;background:#3213b7;color:#ffffff;text-decoration:none;font-family:'Trebuchet MS','Lucida Grande',Tahoma,sans-serif;font-weight:600;font-size:14px;padding:11px 20px;">View your bid &nbsp;→</a>
+<p style="margin:24px 0 0;color:#5a5a66;">— The ARTPARK procurement team</p>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.txt" %}
+{% block content %}Thank you for registering, {{ contact_name }}.
+
+We've received the vendor registration for {{ legal_name }}. Our procurement team will review your details and documents, and we'll email you as soon as it is approved.
+
+Once approved, you can sign in with this email address to see open ARTPARK tenders and submit bids. Check the status of your registration at any time:
+
+  {{ status_url }}
+
+— The ARTPARK procurement team{% endblock %}

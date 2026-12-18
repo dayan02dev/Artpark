@@ -351,6 +351,66 @@ class OpenRouterClient:
         )
         return parsed
 
+    # ── Free-form JSON extraction ─────────────────────────────────────────
+    async def complete_json(
+        self,
+        system_prompt: str,
+        user_content: str,
+        *,
+        user_id: str | None = None,
+        log_label: str = "json",
+        deadline_s: float = CALL_DEADLINE_SECONDS,
+    ) -> dict[str, Any]:
+        """One JSON-mode completion → the parsed object, with no key checks.
+
+        For callers that own their prompt and normalise the output themselves
+        (tender extraction). Same model fallbacks as the other calls;
+        ``deadline_s`` caps the whole round-trip so a caller that has already
+        spent part of the API Gateway budget can pass what is left. Every
+        failure (missing key, network, deadline, non-2xx, non-JSON) raises
+        LLMParseError.
+        """
+        if not self.api_key:
+            raise LLMParseError("OPENROUTER_API_KEY is not configured")
+
+        payload = {
+            "model": self.model,
+            "models": [self.model, *FALLBACK_MODELS],
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.0,
+        }
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as http:
+            try:
+                body = await asyncio.wait_for(
+                    self._post_and_read(http, OPENROUTER_URL, self._headers(), payload,
+                                        user_id=user_id),
+                    timeout=deadline_s,
+                )
+            except TimeoutError as exc:
+                log.warning(f"openrouter ({log_label}) total deadline exceeded",
+                            extra={"deadline_s": deadline_s, "user_id": user_id})
+                raise LLMParseError(f"openrouter exceeded {deadline_s}s total deadline") from exc
+            except httpx.HTTPError as exc:
+                raise LLMParseError(f"network error: {exc}") from exc
+            except _RetryableStatus as exc:
+                raise LLMParseError(f"openrouter {exc.status}") from exc
+
+        try:
+            content = body["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMParseError(f"unexpected openrouter response shape: {exc}") from exc
+        try:
+            parsed = _loads_with_repair(content or "")
+        except json.JSONDecodeError as exc:
+            raise LLMParseError(f"LLM returned non-JSON content: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise LLMParseError("LLM returned JSON that isn't an object")
+        return parsed
+
     # ── Template normalisation ────────────────────────────────────────────
     # The offline-template parser hands us a per-question dict already split
     # into essay free-text and (for Q10/Q14) option grids with checkbox

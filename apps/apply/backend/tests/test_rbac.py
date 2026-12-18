@@ -41,7 +41,8 @@ def test_admin_and_leadership_both_see_audit():
 
 
 def test_six_roles_in_constant():
-    # Spec §3.1 — Phase 1's six roles, plus jury (added in jury v2).
+    # Spec §3.1 — Phase 1's six roles, plus jury (added in jury v2) and the
+    # tender portal's tender_admin + vendor (migration 048).
     assert set(ROLE_CAPABILITIES.keys()) == {
         "applicant",
         "founder",
@@ -50,6 +51,8 @@ def test_six_roles_in_constant():
         "leadership",
         "admin",
         "jury",
+        "tender_admin",
+        "vendor",
     }
 
 
