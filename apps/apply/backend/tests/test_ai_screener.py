@@ -51,7 +51,7 @@ def _fake_result() -> ScoreResult:
         score_problem=9.0, score_solution=8.5, score_tech=8.0,
         score_founders=8.5, score_commitment=9.0,
         score_overall=compute_overall(9.0, 8.5, 8.0, 8.5, 9.0),
-        summary="ok", model="google/gemini-2.5-flash", raw_response="{}",
+        summary="ok", model="google/gemini-3.8-flash", raw_response="{}",
     )
 
 

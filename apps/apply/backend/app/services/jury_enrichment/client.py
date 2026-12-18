@@ -3,8 +3,8 @@ import os
 import httpx
 
 _URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "google/gemini-2.5-flash"
-MODEL_ONLINE = "google/gemini-2.5-flash:online"
+MODEL = "google/gemini-3.8-flash"
+MODEL_ONLINE = "google/gemini-3.8-flash:online"
 _TIMEOUT = 90.0
 _TEMP = 0.2
 

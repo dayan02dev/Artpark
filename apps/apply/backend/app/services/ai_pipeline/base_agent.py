@@ -25,7 +25,7 @@ class BaseAgent:
     name: str = "base"
     MAX_CORRECT_ROUNDS: int = 3
     _URL = "https://openrouter.ai/api/v1/chat/completions"
-    _MODEL = "google/gemini-2.5-flash"
+    _MODEL = "google/gemini-3.8-flash"
     _TIMEOUT = 60.0
     _json_mode: bool = False  # subclasses that need JSON output set True
 

@@ -44,7 +44,7 @@ def _loads_with_repair(content: str) -> Any:
 # OpenRouter caps `models` at 3 entries total, so primary + 2 fallbacks.
 FALLBACK_MODELS = [
     "openai/gpt-4o-mini",
-    "anthropic/claude-3-5-haiku",
+    "anthropic/claude-haiku-5.5",
 ]
 
 

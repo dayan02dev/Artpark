@@ -118,7 +118,7 @@ def run_for_application(
         score_commitment=commitment,
         score_overall=compute_overall(problem, completeness, tech, behavioural, commitment),
         summary=summary,
-        model="google/gemini-2.5-flash",
+        model="google/gemini-3.8-flash",
         raw_response=json.dumps({"scores": scores, "summary_flags": summary_flags}),
         industry_category_id=classification.get("industry_category_id"),
         industry_confidence=classification.get("industry_confidence"),

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from app.supabase_client import get_admin_client
 
 log = logging.getLogger(__name__)
-_MODEL = "google/gemini-2.5-flash:online"
+_MODEL = "google/gemini-3.8-flash:online"
 
 
 def _invoke_graph(state: dict) -> dict:

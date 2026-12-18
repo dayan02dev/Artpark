@@ -33,7 +33,7 @@ Parameters:
     NoEcho: true
   OpenRouterModel:
     Type: String
-    Default: google/gemini-2.5-flash
+    Default: google/gemini-3.8-flash
   AiStub:
     Type: String
     Default: "true"

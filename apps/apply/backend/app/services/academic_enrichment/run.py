@@ -21,7 +21,7 @@ from .prompts import EXTRACT_SYSTEM
 
 log = logging.getLogger(__name__)
 
-MODEL = "google/gemini-2.5-flash"
+MODEL = "google/gemini-3.8-flash"
 _URL = "https://openrouter.ai/api/v1/chat/completions"
 _LLM_TIMEOUT = 15.0
 _MAX_PUBS = 8

@@ -12,7 +12,7 @@ from app.supabase_client import get_admin_client
 
 log = logging.getLogger(__name__)
 _BUCKET = "tir-resumes"
-_MODEL = "google/gemini-2.5-flash"
+_MODEL = "google/gemini-3.8-flash"
 
 
 def _resolve_resume(client, app_id: str) -> dict | None:

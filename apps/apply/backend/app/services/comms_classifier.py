@@ -50,7 +50,7 @@ _PROMPT = (
 )
 
 _URL = "https://openrouter.ai/api/v1/chat/completions"
-_MODEL = "google/gemini-2.5-flash"
+_MODEL = "google/gemini-3.8-flash"
 _TIMEOUT = 30.0
 
 

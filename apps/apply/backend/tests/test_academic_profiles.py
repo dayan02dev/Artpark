@@ -390,7 +390,7 @@ def test_enrich_stores_the_extraction(monkeypatch, _clear_overrides):
     monkeypatch.setattr(run_mod, "enrich", lambda url: {
         "extracted": run_mod.normalise({"summary": "Does algorithms.",
                                         "emails": ["b@iisc.ac.in"]}),
-        "http_status": 200, "content_chars": 4200, "model": "google/gemini-2.5-flash",
+        "http_status": 200, "content_chars": 4200, "model": "google/gemini-3.8-flash",
     })
     app.dependency_overrides[get_current_user] = _user(["admin"])
     r = _client().post("/admin/platform/academic-profiles/enrich",

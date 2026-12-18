@@ -10,7 +10,7 @@ from app.services.jury_enrichment.prompts import MATCH_SYSTEM
 from app.supabase_client import get_admin_client
 
 log = logging.getLogger(__name__)
-_MODEL = "google/gemini-2.5-flash"
+_MODEL = "google/gemini-3.8-flash"
 
 
 def _call_llm(profile: dict, app_lines: list[str]) -> str:

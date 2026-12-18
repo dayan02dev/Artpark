@@ -97,7 +97,7 @@ def test_run_and_persist_updates_founder_check(monkeypatch):
                         lambda: _fake_graph({"verdict": "STRONG", "confidence": "HIGH"}))
     out = fc_run.run_and_persist(client, "app-1", "tir")
     assert out["verdict"] == "STRONG"
-    assert out["model"] == "google/gemini-2.5-flash"
+    assert out["model"] == "google/gemini-3.8-flash"
     assert "ran_at" in out
     row = store["ai_screening"][0]
     assert row["founder_check"]["verdict"] == "STRONG"
