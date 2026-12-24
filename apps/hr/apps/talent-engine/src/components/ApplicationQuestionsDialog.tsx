@@ -89,7 +89,7 @@ export function ApplicationQuestionsDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: 'rgba(36,36,36,0.45)' }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !pending) onCancel();
@@ -100,11 +100,11 @@ export function ApplicationQuestionsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="aq-title"
-        className="bg-white w-full max-w-[620px] rounded-xl my-8"
-        style={{ boxShadow: '0 20px 60px rgba(36,36,36,0.15)' }}
+        className="bg-white w-full max-w-[620px] rounded-xl flex flex-col overflow-hidden"
+        style={{ boxShadow: '0 20px 60px rgba(36,36,36,0.15)', maxHeight: 'calc(100dvh - 2rem)' }}
       >
-        <form onSubmit={submit} noValidate>
-          <div className="p-6 border-b" style={{ borderColor: 'var(--border)' }}>
+        <form onSubmit={submit} noValidate className="flex flex-col min-h-0 flex-1">
+          <div className="p-6 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
             <div
               className="text-[11px] font-bold tracking-[0.2em] mb-1.5"
               style={{ color: 'var(--art-blue)' }}
@@ -124,7 +124,10 @@ export function ApplicationQuestionsDialog({
             </p>
           </div>
 
-          <div className="p-6 space-y-6">
+          <div
+            data-testid="questions-scroll"
+            className="p-6 space-y-6 overflow-y-auto overscroll-contain min-h-0 flex-1"
+          >
             {questions.map((q, i) => {
               const fieldId = `aq-${q.id}`;
               const invalid = triedSubmit && missingIds.has(q.id);
@@ -249,7 +252,7 @@ export function ApplicationQuestionsDialog({
           </div>
 
           <div
-            className="p-6 pt-4 border-t flex items-center justify-end gap-2"
+            className="p-6 pt-4 border-t flex items-center justify-end gap-2 shrink-0"
             style={{ borderColor: 'var(--border)' }}
           >
             <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={pending}>
