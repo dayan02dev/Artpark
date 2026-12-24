@@ -121,6 +121,17 @@ def test_request_otp_tir_open_creates_account(client, mock_supabase, monkeypatch
     assert call_args["options"]["should_create_user"] is True
 
 
+def test_signup_options_follow_intake_flags(client, monkeypatch):
+    """The sign-up page offers TIR / VIP only while that intake is open."""
+    monkeypatch.setattr(auth_mod.settings, "tir_submissions_closed", True)
+    monkeypatch.setattr(auth_mod.settings, "sip_submissions_closed", False)
+
+    res = client.get("/auth/signup-options")
+
+    assert res.status_code == 200
+    assert res.json() == {"tir_open": False, "sip_open": True}
+
+
 def test_request_otp_careers_ignores_closed_intake(client, mock_supabase, monkeypatch):
     """Careers sign-ins share this identity but aren't applications: they
     still create accounts while both TIR and VIP intake are closed, and the

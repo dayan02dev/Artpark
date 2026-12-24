@@ -247,6 +247,17 @@ async def request_otp(payload: OTPRequest, request: Request):
     return SimpleOK(ok=True, message="If this email is registered, an OTP has been sent.")
 
 
+@router.get("/signup-options")
+async def signup_options() -> dict[str, bool]:
+    """Which account types the sign-up page offers right now. TIR and VIP
+    accounts follow their intake flags (the same ones request-otp enforces);
+    careers and vendor accounts are always open."""
+    return {
+        "tir_open": not settings.tir_submissions_closed,
+        "sip_open": not settings.sip_submissions_closed,
+    }
+
+
 @router.post("/verify-otp", response_model=TokenResponse)
 async def verify_otp(payload: OTPVerify, request: Request):
     """Verify the 6-digit OTP, return access+refresh tokens."""
