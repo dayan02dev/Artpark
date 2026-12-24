@@ -20,6 +20,13 @@ import type {
   SubFamily,
 } from '@artpark/shared-types';
 import { FormSection, FieldRow, BulletEditor } from '../form/FormPrimitives.js';
+import {
+  QuestionsEditor,
+  questionsToDrafts,
+  draftsToQuestions,
+  validateQuestions,
+  type QuestionDraft,
+} from './QuestionsEditor.js';
 import { WORK_MODE_OPTIONS, JOB_TYPE_OPTIONS, EXPERIENCE_BAND_OPTIONS } from '../../ui/index.js';
 
 export interface RoleFormData {
@@ -38,6 +45,8 @@ export interface RoleFormData {
   nice: string[];
   requiredSkills: string[];
   niceToHaveSkills: string[];
+  /** Application questions candidates answer when applying (contract CustomQuestion). */
+  questions: QuestionDraft[];
 }
 
 export const INITIAL_ROLE_FORM: RoleFormData = {
@@ -56,6 +65,7 @@ export const INITIAL_ROLE_FORM: RoleFormData = {
   nice: [''],
   requiredSkills: [],
   niceToHaveSkills: [],
+  questions: [],
 };
 
 /** Seed the form model FROM an existing role (the HR edit flow). Empty bullet lists get one blank row
@@ -79,6 +89,7 @@ export function roleToFormData(role: Role): RoleFormData {
     nice: orBlank(jd.nice),
     requiredSkills: role.requiredSkills ?? [],
     niceToHaveSkills: role.niceToHaveSkills ?? [],
+    questions: questionsToDrafts(role.customQuestions),
   };
 }
 
@@ -88,6 +99,7 @@ export const REQUIRED_ROLE_FIELDS = [
   { key: 'summary', id: 'f-summary', label: 'One-line summary' },
   { key: 'jobFamily', id: 'f-family', label: 'Job Family' },
   { key: 'subFamily', id: 'f-subfamily', label: 'Sub-Family' },
+  { key: 'questions', id: 'f-questions', label: 'Application questions' },
 ] as const;
 
 export type RequiredRoleKey = (typeof REQUIRED_ROLE_FIELDS)[number]['key'];
@@ -100,6 +112,8 @@ export function validateRoleForm(data: RoleFormData): RoleFieldErrors {
   if (!data.summary.trim()) next.summary = 'A one-line summary is required (it leads the posting).';
   if (!data.jobFamily) next.jobFamily = 'Select a Job Family.';
   else if (!data.subFamily) next.subFamily = 'Select a Sub-Family.';
+  const questionsError = validateQuestions(data.questions);
+  if (questionsError) next.questions = questionsError;
   return next;
 }
 
@@ -124,6 +138,8 @@ export function toRolePayload(data: RoleFormData) {
     },
     ...(data.requiredSkills.length ? { requiredSkills: data.requiredSkills } : {}),
     ...(data.niceToHaveSkills.length ? { niceToHaveSkills: data.niceToHaveSkills } : {}),
+    // Always sent (even empty) so removing the last question on an edit clears them server-side.
+    customQuestions: draftsToQuestions(data.questions),
   };
 }
 
@@ -412,6 +428,20 @@ export function RoleFormFields({
             onChange={(v) => upd('niceToHaveSkills', v)}
           />
         </div>
+      </FormSection>
+
+      <FormSection
+        title="Application questions"
+        subtitle="Questions every candidate answers when they click Apply — descriptive or with options. Questions marked “Must answer” block the application until answered."
+      >
+        <QuestionsEditor
+          drafts={data.questions}
+          onChange={(questions) => {
+            upd('questions', questions);
+            if (errors.questions) clear('questions');
+          }}
+          error={errors.questions}
+        />
       </FormSection>
     </>
   );

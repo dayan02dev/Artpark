@@ -392,6 +392,16 @@ export const testHandlers = [
       ...(body.subFamily !== undefined ? { subFamily: body.subFamily } : {}),
       status: 'draft',
       ...(body.jd !== undefined ? { jd: body.jd } : {}),
+      // Mirror the server: each question gets an id, `required` defaults false.
+      ...(body.customQuestions !== undefined
+        ? {
+            customQuestions: body.customQuestions.map((q, i) => ({
+              ...q,
+              id: q.id ?? `q_${i + 1}`,
+              required: q.required ?? false,
+            })),
+          }
+        : {}),
       website: false,
       applicationsCount: 0,
       matchesCount: 0,

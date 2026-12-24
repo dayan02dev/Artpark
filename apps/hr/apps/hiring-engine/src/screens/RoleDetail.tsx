@@ -22,6 +22,7 @@ import { useAuth, isHiringManager } from '../auth/authContext.js';
 import { careersUrl } from '../lib/apiClient.js';
 import { SubmitForApprovalModal } from '../components/SubmitForApprovalModal.js';
 import { ApplicationCard } from '../components/applications/ApplicationCard.js';
+import { ExportApplicantsButton } from '../components/applications/ExportApplicantsButton.js';
 import { SuggestedMatchCard } from '../components/applications/SuggestedMatchCard.js';
 import { RoleJdView } from '../components/role/RoleJdView.js';
 import {
@@ -92,6 +93,17 @@ export function RoleDetail({
       view="role-detail"
       onNav={onNav}
       title={role?.title ?? 'Role detail'}
+      {...(role
+        ? {
+            action: (
+              <ExportApplicantsButton
+                roleId={role.id}
+                roleTitle={role.title}
+                applicationsCount={apps.length}
+              />
+            ),
+          }
+        : {})}
       breadcrumb={
         <button
           onClick={() => onNav('roles')}

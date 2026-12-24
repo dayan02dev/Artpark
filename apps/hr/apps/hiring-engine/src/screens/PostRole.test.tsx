@@ -125,6 +125,60 @@ describe('PostRole', () => {
     );
   });
 
+  it('saves application questions (descriptive + options) with the role', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<PostRole onNav={vi.fn()} />);
+    await fillRequired(user);
+    const before = mockRoles().length;
+
+    await user.click(screen.getByRole('button', { name: /Add a question/i }));
+    await user.type(screen.getByLabelText('Question 1 text'), 'Why ARTPARK?');
+    await user.click(screen.getByRole('button', { name: /Add a question/i }));
+    await user.type(screen.getByLabelText('Question 2 text'), 'Which stacks have you shipped?');
+    await user.selectOptions(screen.getByLabelText('Question 2 answer type'), 'multi_select');
+    // An options question needs two options before it can be saved.
+    await user.type(screen.getByLabelText('Question 2 option 1'), 'ROS 2');
+    await user.click(screen.getByRole('button', { name: /Save draft/i }));
+    expect(await screen.findByText('Question 2 needs at least two options.')).toBeInTheDocument();
+    expect(mockRoles()).toHaveLength(before); // nothing saved
+
+    await user.type(screen.getByLabelText('Question 2 option 2'), 'PyTorch');
+    // Question 2 is optional; question 1 keeps the "must answer" default.
+    const optional = within(screen.getAllByTestId('question-draft')[1]!).getByLabelText(
+      /Must answer to apply/i,
+    );
+    await user.click(optional);
+    // The live preview lists what candidates will be asked.
+    expect(screen.getByText('ASKED WHEN APPLYING')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Save draft/i }));
+    await waitFor(() => expect(mockRoles()).toHaveLength(before + 1));
+    // The newest role (the handler prepends) carries the questions.
+    await waitFor(() =>
+      expect(mockRoles()[0]?.customQuestions).toEqual([
+        { id: 'q_1', label: 'Why ARTPARK?', type: 'long_text', required: true },
+        {
+          id: 'q_2',
+          label: 'Which stacks have you shipped?',
+          type: 'multi_select',
+          required: false,
+          options: ['ROS 2', 'PyTorch'],
+        },
+      ]),
+    );
+  });
+
+  it('blocks saving a question with no text', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<PostRole onNav={vi.fn()} />);
+    await fillRequired(user);
+    const before = mockRoles().length;
+    await user.click(screen.getByRole('button', { name: /Add a question/i }));
+    await user.click(screen.getByRole('button', { name: /Save draft/i }));
+    expect(await screen.findByText('Question 1 needs the question text.')).toBeInTheDocument();
+    expect(mockRoles()).toHaveLength(before);
+  });
+
   it('surfaces the server error envelope when POST /roles fails (does not swallow the 4xx)', async () => {
     // Force the create to 422 (e.g. a taxonomy/JD rejection) for this test.
     server.use(

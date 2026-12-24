@@ -8,7 +8,7 @@
  * fetches or mutates. `showTitleBlock` lets a host that already renders its own header (e.g. a page
  * with a status/actions bar) suppress the title/meta so the JD body isn't duplicated.
  */
-import type { Role } from '@artpark/shared-types';
+import type { CustomQuestionType, Role } from '@artpark/shared-types';
 import { StatusBadge, I_MapPin } from '../../ui/index.js';
 import { workModeLabel, jobTypeLabel, experienceLabel } from '../../ui/labels.js';
 
@@ -114,9 +114,43 @@ export function RoleJdView({
           </div>
         </div>
       )}
+      {role.customQuestions && role.customQuestions.length > 0 && (
+        <div className="mt-5">
+          <div
+            className="text-[11px] font-bold tracking-wider mb-2"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            APPLICATION QUESTIONS
+          </div>
+          <ol
+            className="space-y-1.5 text-[13.5px] list-decimal pl-5"
+            style={{ color: 'var(--text)' }}
+          >
+            {role.customQuestions.map((q) => (
+              <li key={q.id} className="leading-[1.55]">
+                {q.label}
+                <span className="text-[12px]" style={{ color: 'var(--text-soft)' }}>
+                  {' '}
+                  · {QUESTION_TYPE_LABEL[q.type]}
+                  {q.options?.length ? ` (${q.options.join(' / ')})` : ''}
+                  {q.required ? ' · must answer' : ' · optional'}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </div>
   );
 }
+
+const QUESTION_TYPE_LABEL: Record<CustomQuestionType, string> = {
+  short_text: 'short answer',
+  long_text: 'paragraph',
+  yes_no: 'yes / no',
+  single_choice: 'pick one',
+  multi_select: 'pick any',
+};
 
 function JdBlock({ title, body }: { title: string; body: string }) {
   return (

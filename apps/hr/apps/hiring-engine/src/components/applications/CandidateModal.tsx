@@ -40,6 +40,7 @@ import { useDecideApplication, useCandidateNarrative } from '../../hooks/useAppl
 import { SignalsPanel } from './SignalsPanel.js';
 import { FlagsPanel } from './FlagsPanel.js';
 import { ResumeViewer } from './ResumeViewer.js';
+import { ApplicationAnswers } from './ApplicationAnswers.js';
 import { CandidateComments } from './CandidateComments.js';
 import { ScheduleInterviewDialog } from './ScheduleInterviewDialog.js';
 import { API_BASE_URL } from '../../lib/apiClient.js';
@@ -384,6 +385,9 @@ export function CandidateModal({
                 </p>
               </div>
             ))}
+
+          {/* The answers to the role's application questions — the hiring team asked for these. */}
+          {application && <ApplicationAnswers application={application} className="mt-6 mb-6" />}
 
           {/* Full candidate profile (PRE.8) — the SAME ProfileDetail the candidate previews before
               go-live, so HR sees exactly what the candidate confirmed. Read-only (no per-section Edit);

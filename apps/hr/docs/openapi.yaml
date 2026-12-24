@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ARTPARK Talent & Hiring Engine API
-  version: 1.30.0
+  version: 1.31.0
   license:
     name: UNLICENSED
     url: https://artpark.in
@@ -23,6 +23,9 @@ info:
       (actor, persona, action, entity, payload). Noted per-operation as `x-audit: true`.
 
     ## Changelog (recent)
+    - **1.31.0** — `GET /roles/{roleId}/applications/export`: a role's applicants as a .zip (an .xlsx
+      with every applicant's profile snapshot, application-question answers and status, plus their
+      résumé files). Additive.
     - **1.30.0** — `GET /auth/apply-portals` (`ApplyPortals`): the apply staff portals a signed-in
       hiring member can also open, for the hiring portal's role switcher. Additive.
     - **1.29.0** — `POST /auth/handoff/access` (identity token → `HiringAccess`): read-only check the
@@ -1543,6 +1546,29 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/ApplicationWithCandidate' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /roles/{roleId}/applications/export:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [applications]
+      operationId: exportRoleApplications
+      summary: Export a role's applicants (Excel + résumés, zip)
+      description: |
+        Added in 1.31.0. A .zip holding `<Role> - applicants.xlsx` — one row per application, FIT-ranked,
+        with the profile snapshot taken at apply time, the cover note, the answers to the role's
+        application questions, and status/stage/FIT; a second sheet carries the role's JD and
+        questions — and `resumes/`, each applicant's résumé file, hyperlinked from their row. Same
+        access as `listRoleApplications` (a TIR only for a role they own, else 404). Audited.
+      responses:
+        '200':
+          description: The export archive.
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

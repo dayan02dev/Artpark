@@ -561,6 +561,30 @@ export function PostRole({
               </div>
             )}
 
+            {data.questions.some((q) => q.label.trim()) && (
+              <div className="mb-4">
+                <div
+                  className="text-[11px] font-bold tracking-wider mb-1.5"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  ASKED WHEN APPLYING
+                </div>
+                <ol
+                  className="space-y-1 text-[12.5px] list-decimal pl-4"
+                  style={{ color: 'var(--text)' }}
+                >
+                  {data.questions
+                    .filter((q) => q.label.trim())
+                    .map((q) => (
+                      <li key={q.key} className="leading-[1.5]">
+                        {q.label}
+                        {q.required && <span style={{ color: 'var(--art-coral)' }}> *</span>}
+                      </li>
+                    ))}
+                </ol>
+              </div>
+            )}
+
             <button className="btn btn-primary w-full" disabled>
               Apply with your profile →
             </button>

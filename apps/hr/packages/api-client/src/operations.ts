@@ -89,6 +89,7 @@ export const OPERATIONS: Readonly<Record<ClientOperationId, OperationInfo>> = {
   createApplication: { method: 'post', path: '/applications' },
   listMyApplications: { method: 'get', path: '/applications/me' },
   listRoleApplications: { method: 'get', path: '/roles/{roleId}/applications' },
+  exportRoleApplications: { method: 'get', path: '/roles/{roleId}/applications/export' },
   getApplication: { method: 'get', path: '/applications/{applicationId}' },
   decideApplication: { method: 'patch', path: '/applications/{applicationId}' },
   // fit

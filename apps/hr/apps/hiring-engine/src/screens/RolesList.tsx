@@ -18,6 +18,7 @@ import { StatusBadge, I_Sparkles, I_ChevR, I_Globe } from '../ui/index.js';
 import { workModeLabel, experienceLabel } from '../ui/labels.js';
 import { careersUrl } from '../lib/apiClient.js';
 import { useAuth } from '../auth/authContext.js';
+import { ExportApplicantsButton } from '../components/applications/ExportApplicantsButton.js';
 
 interface RolesListProps {
   onNav: (view: View) => void;
@@ -237,6 +238,12 @@ function RoleRow({
             matched
           </div>
         </div>
+
+        <ExportApplicantsButton
+          roleId={role.id}
+          roleTitle={role.title}
+          applicationsCount={role.applicationsCount ?? 0}
+        />
 
         {/* A live role can be opened on the public careers page (new tab) — so a TIR can confirm it's
             really live. Shown for live roles only. */}

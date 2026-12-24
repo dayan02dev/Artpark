@@ -20,7 +20,7 @@ import type {
   PipelineBoard,
   PipelineStage,
 } from '@artpark/shared-types';
-import { apiClient } from '../lib/apiClient.js';
+import { apiClient, API_BASE_URL, getAuthToken } from '../lib/apiClient.js';
 
 type Sort = 'fit' | 'recent';
 
@@ -28,6 +28,44 @@ const roleKey = (roleId: string) => ['role', roleId] as const;
 const roleAppsKey = (roleId: string, sort: Sort) => ['role', roleId, 'applications', sort] as const;
 const suggestedKey = (roleId: string) => ['role', roleId, 'suggested-matches'] as const;
 const pipelineKey = (roleId: string) => ['role', roleId, 'pipeline'] as const;
+
+/**
+ * Download a role's applicants export (GET /roles/{id}/applications/export): a .zip with the Excel
+ * workbook + résumé files. A binary, Bearer-authenticated response, so it's a raw fetch → blob → a
+ * temporary <a download> click (the typed client only parses JSON).
+ */
+export function useExportRoleApplications() {
+  return useMutation<void, Error, { roleId: string; roleTitle: string }>({
+    mutationFn: async ({ roleId, roleTitle }) => {
+      const res = await fetch(
+        `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}/applications/export`,
+        {
+          headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` },
+        },
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        throw new Error(body?.error?.message ?? `Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${
+        roleTitle
+          .replace(/[^\w .()-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim() || 'role'
+      } - applicants.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    },
+  });
+}
 
 /** A single role (HR view), by id. Backs the RoleDetail header. */
 export function useRole(roleId: string | null) {

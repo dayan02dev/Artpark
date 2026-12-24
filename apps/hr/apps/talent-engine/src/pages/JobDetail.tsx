@@ -234,7 +234,12 @@ export function JobDetail(): JSX.Element {
               className="bg-white border rounded-xl p-6"
               style={{ borderColor: 'var(--border)' }}
             >
-              <ApplyPanel roleId={role.id} roleTitle={role.title} isDemo={role.isDemo ?? false} />
+              <ApplyPanel
+                roleId={role.id}
+                roleTitle={role.title}
+                isDemo={role.isDemo ?? false}
+                questions={role.customQuestions ?? []}
+              />
 
               <div
                 className="border-t mt-6 pt-6 space-y-4 text-[13px]"

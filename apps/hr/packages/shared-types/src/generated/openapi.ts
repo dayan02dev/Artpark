@@ -993,6 +993,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/roles/{roleId}/applications/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roleId: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Export a role's applicants (Excel + résumés, zip)
+         * @description Added in 1.31.0. A .zip holding `<Role> - applicants.xlsx` — one row per application, FIT-ranked,
+         *     with the profile snapshot taken at apply time, the cover note, the answers to the role's
+         *     application questions, and status/stage/FIT; a second sheet carries the role's JD and
+         *     questions — and `resumes/`, each applicant's résumé file, hyperlinked from their row. Same
+         *     access as `listRoleApplications` (a TIR only for a role they own, else 404). Audited.
+         */
+        get: operations["exportRoleApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/applications/{applicationId}": {
         parameters: {
             query?: never;
@@ -4351,6 +4377,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationWithCandidate"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    exportRoleApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roleId: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
                 };
             };
             401: components["responses"]["Unauthorized"];

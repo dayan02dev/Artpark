@@ -27,6 +27,7 @@ import {
   getApplication,
   decideApplication,
 } from '../services/applications.service.js';
+import { exportRoleApplications } from '../services/applications-export.service.js';
 
 export const applicationsRouter: Router = Router();
 
@@ -150,6 +151,31 @@ applicationsRouter.get(
       { sort: q.sort, ...(q.status ? { status: q.status } : {}) },
     );
     res.status(200).json(items);
+  },
+);
+
+// GET /roles/:roleId/applications/export → application/zip: an .xlsx of every applicant (full profile
+// snapshot + application-question answers + status/FIT) and their résumé files, linked from the sheet.
+// Same gate + TIR owner scope as the list above.
+applicationsRouter.get(
+  '/roles/:roleId/applications/export',
+  authenticate,
+  requireCapability('decide_application'),
+  validate({ params: roleIdParams }),
+  (req, res, next) => {
+    exportRoleApplications(db(req), req.principal!, req.params['roleId'] as string)
+      .then(({ filename, data }) => {
+        res.setHeader('Content-Type', 'application/zip');
+        // RFC 6266: an ASCII fallback plus the UTF-8 name.
+        const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).send(data);
+      })
+      .catch(next);
   },
 );
 

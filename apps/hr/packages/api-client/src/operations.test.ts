@@ -86,11 +86,12 @@ describe('operation registry drift guard (client ↔ contract)', () => {
     // 69 = 66 + createHandoff + createHandoffWithPassword + redeemHandoff (1.28.0).
     // 70 = 69 + getHiringAccess (1.29.0).
     // 71 = 70 + getApplyPortals (1.30.0).
-    expect(contractOps.length).toBe(71);
+    // 72 = 71 + exportRoleApplications (1.31.0).
+    expect(contractOps.length).toBe(72);
     expect(new Set(contractOps.map((o) => o.operationId)).size).toBe(contractOps.length);
     const stubCount = contractOps.filter((o) => V1_1_SUFFIX.test(o.operationId)).length;
     expect(stubCount).toBe(5);
-    expect(contractOps.length - stubCount).toBe(66); // apply portals for the switcher (1.30.0)
+    expect(contractOps.length - stubCount).toBe(67); // role applicants export (1.31.0)
   });
 
   it('covers every v1 (non-stub) contract operation with the same method + path', () => {

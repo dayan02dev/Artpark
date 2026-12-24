@@ -8,18 +8,23 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { I_ArrowR, I_Check } from './icons';
 import { useCreateApplication } from '../lib/applicationQueries';
-import type { Application } from '@artpark/shared-types';
+import { ApplicationQuestionsDialog } from './ApplicationQuestionsDialog';
+import type { Application, CustomQuestion } from '@artpark/shared-types';
 
 export function ProfileApply({
   roleId,
   roleTitle,
+  questions = [],
 }: {
   roleId: string;
   roleTitle: string;
+  /** The role's application questions — when present, Apply opens them before submitting. */
+  questions?: CustomQuestion[];
 }): JSX.Element {
   const navigate = useNavigate();
   const createApplication = useCreateApplication();
   const [applied, setApplied] = useState<Application | null>(null);
+  const [asking, setAsking] = useState(false);
 
   if (applied) {
     return (
@@ -46,6 +51,11 @@ export function ProfileApply({
   }
 
   const alreadyApplied = createApplication.error?.message?.toLowerCase().includes('already');
+  const hasQuestions = questions.length > 0;
+  const onApplied = (a: Application) => {
+    setAsking(false);
+    setApplied(a);
+  };
 
   return (
     <div>
@@ -56,10 +66,12 @@ export function ProfileApply({
         APPLY WITH YOUR PROFILE
       </div>
       <p className="text-[12px] mb-4 leading-[1.5]" style={{ color: 'var(--text-muted)' }}>
-        One click — we&apos;ll attach your full profile and share it with the hiring team.
+        {hasQuestions
+          ? `We'll attach your full profile. The hiring team also asks ${questions.length === 1 ? '1 question' : `${questions.length} questions`} before you submit.`
+          : "One click — we'll attach your full profile and share it with the hiring team."}
       </p>
 
-      {createApplication.isError && (
+      {createApplication.isError && !asking && (
         <div
           className="mb-3 px-3 py-2.5 text-[12.5px] rounded-md"
           role="alert"
@@ -78,7 +90,14 @@ export function ProfileApply({
       <button
         type="button"
         disabled={createApplication.isPending}
-        onClick={() => createApplication.mutate({ roleId }, { onSuccess: (a) => setApplied(a) })}
+        onClick={() => {
+          if (hasQuestions) {
+            createApplication.reset();
+            setAsking(true);
+          } else {
+            createApplication.mutate({ roleId }, { onSuccess: onApplied });
+          }
+        }}
         className="btn btn-primary w-full"
       >
         {createApplication.isPending ? 'Applying…' : 'Apply with your profile'}{' '}
@@ -92,6 +111,28 @@ export function ProfileApply({
         >
           View my applications
         </button>
+      )}
+
+      {asking && (
+        <ApplicationQuestionsDialog
+          roleTitle={roleTitle}
+          questions={questions}
+          pending={createApplication.isPending}
+          error={createApplication.isError ? createApplication.error.message : null}
+          onCancel={() => setAsking(false)}
+          onSubmit={(customAnswers) =>
+            createApplication.mutate(
+              { roleId, customAnswers },
+              {
+                onSuccess: onApplied,
+                // "Already applied" belongs on the card (with its "View my applications" link).
+                onError: (e) => {
+                  if (e.message.toLowerCase().includes('already')) setAsking(false);
+                },
+              },
+            )
+          }
+        />
       )}
     </div>
   );

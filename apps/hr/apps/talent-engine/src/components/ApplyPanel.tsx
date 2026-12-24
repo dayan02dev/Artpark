@@ -14,15 +14,19 @@ import { I_ArrowR } from './icons';
 import { useAuth } from '../auth/AuthContext';
 import { useMyProfile } from '../lib/candidateQueries';
 import { ProfileApply } from './ProfileApply';
+import type { CustomQuestion } from '@artpark/shared-types';
 
 export function ApplyPanel({
   roleId,
   roleTitle,
   isDemo = false,
+  questions = [],
 }: {
   roleId: string;
   roleTitle: string;
   isDemo?: boolean;
+  /** The role's application questions, asked when the candidate applies. */
+  questions?: CustomQuestion[];
 }): JSX.Element {
   const { isSignedIn } = useAuth();
   const navigate = useNavigate();
@@ -72,7 +76,7 @@ export function ApplyPanel({
 
   // (a) A signed-in candidate with a live profile applies for real.
   if (isSignedIn && isLive) {
-    return <ProfileApply roleId={roleId} roleTitle={roleTitle} />;
+    return <ProfileApply roleId={roleId} roleTitle={roleTitle} questions={questions} />;
   }
 
   // (b) Signed in but no live profile → send them to build/finish it (not a dead button). `data` is

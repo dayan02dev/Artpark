@@ -54,6 +54,51 @@ describe('RolesList (MyRoles)', () => {
     expect(screen.getByRole('tab', { name: /Closed · 1/ })).toBeInTheDocument();
   });
 
+  it('exports a role’s applicants as a download, and disables export with no applications', async () => {
+    const withApps = { ...role('r1', 'Perception Engineer', 'live'), applicationsCount: 2 };
+    let exportedRole: string | undefined;
+    let auth: string | null = null;
+    server.use(
+      rolesHandler([withApps, role('r2', 'Firmware Lead', 'draft')]),
+      http.get(`${BASE}/roles/:roleId/applications/export`, ({ params, request }) => {
+        exportedRole = params['roleId'] as string;
+        auth = request.headers.get('authorization');
+        return new HttpResponse(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
+          headers: { 'Content-Type': 'application/zip' },
+        });
+      }),
+    );
+    // jsdom has no object URLs; stub them for this test only.
+    const urlStatics = URL as unknown as Record<string, unknown>;
+    const original = {
+      createObjectURL: urlStatics['createObjectURL'],
+      revokeObjectURL: urlStatics['revokeObjectURL'],
+    };
+    const createObjectURL = vi.fn(() => 'blob:export');
+    Object.assign(urlStatics, { createObjectURL, revokeObjectURL: vi.fn() });
+    const clicked: string[] = [];
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.download);
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(<RolesList onNav={vi.fn()} onOpenRole={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText('Perception Engineer')).toBeInTheDocument());
+
+    const buttons = screen.getAllByRole('button', { name: /Export to Excel/i });
+    expect(buttons[1]).toBeDisabled(); // Firmware Lead has no applications
+    await user.click(buttons[0]!);
+
+    await waitFor(() => expect(clicked).toEqual(['Perception Engineer - applicants.zip']));
+    expect(exportedRole).toBe('r1');
+    expect(auth).toMatch(/^Bearer /);
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    clickSpy.mockRestore();
+    Object.assign(urlStatics, original);
+  });
+
   it('filters the list by status when a pill is clicked', async () => {
     server.use(rolesHandler(ROLES));
     const user = userEvent.setup();

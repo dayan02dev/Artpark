@@ -29,6 +29,7 @@ import {
 } from '../../ui/fit.js';
 import { API_BASE_URL } from '../../lib/apiClient.js';
 import { ResumeViewer } from './ResumeViewer.js';
+import { ApplicationAnswers } from './ApplicationAnswers.js';
 
 interface ApplicationCardProps {
   application: ApplicationWithCandidate;
@@ -186,12 +187,16 @@ export function ApplicationCard({ application, onOpen }: ApplicationCardProps) {
             <ScoresPanel application={application} scoringState={scoringState} />
           )}
           {panel === 'resume' && <ResumeViewer candidateId={application.candidateId} />}
-          {panel === 'profile' &&
-            (profileSnapshot ? (
-              <ProfileDetail profile={profileSnapshot} fileHref={fileHref} showCompensation />
-            ) : (
-              <Empty>No profile snapshot on this application.</Empty>
-            ))}
+          {panel === 'profile' && (
+            <>
+              <ApplicationAnswers application={application} className="mb-6" />
+              {profileSnapshot ? (
+                <ProfileDetail profile={profileSnapshot} fileHref={fileHref} showCompensation />
+              ) : (
+                <Empty>No profile snapshot on this application.</Empty>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
