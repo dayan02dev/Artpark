@@ -509,6 +509,45 @@ def required_document_kinds(entity_type: str | None, data: dict[str, Any]) -> li
     return kinds
 
 
+VENDOR_EXTRA_CHOICES: dict[str, tuple[str, ...]] = {
+    "vendor_type": ("manufacturer", "supplier_trader", "service_provider", "contractor", "consultant"),
+    "gst_registration": ("regular", "composition", "not_registered"),
+    "bank_account_type": ("current", "savings"),
+    "msme_category": ("micro", "small", "medium"),
+}
+VENDOR_EXTRA_BOOLS = ("msme_registered", "decl_dpdp")
+VENDOR_EXTRA_TEXT = {"bank_branch": 200}
+
+
+def clean_vendor_extra(raw: Any) -> tuple[dict[str, Any], str | None]:
+    """vendors.extra: the optional design fields without their own column.
+    Returns (cleaned, error message or None)."""
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return {}, "Extra details must be an object."
+    known = set(VENDOR_EXTRA_CHOICES) | set(VENDOR_EXTRA_BOOLS) | set(VENDOR_EXTRA_TEXT)
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        return {}, f"Unknown extra field(s): {', '.join(unknown)}."
+    out: dict[str, Any] = {}
+    for key, value in raw.items():
+        if value is None or value == "":
+            continue
+        if key in VENDOR_EXTRA_CHOICES:
+            if value not in VENDOR_EXTRA_CHOICES[key]:
+                return {}, f"{key} must be one of {', '.join(VENDOR_EXTRA_CHOICES[key])}."
+        elif key in VENDOR_EXTRA_BOOLS:
+            if not isinstance(value, bool):
+                return {}, f"{key} must be true or false."
+        else:
+            value = clean_text(value) if isinstance(value, str) else value
+            if not isinstance(value, str) or len(value) > VENDOR_EXTRA_TEXT[key]:
+                return {}, f"{key} must be text of {VENDOR_EXTRA_TEXT[key]} characters or fewer."
+        out[key] = value
+    return out, None
+
+
 def clean_vendor(body: Any, user_id: str, *, password_required: bool = False) -> dict[str, Any]:
     """VendorIn → vendors columns. 422 invalid_vendor listing every problem.
 
@@ -547,9 +586,21 @@ def clean_vendor(body: Any, user_id: str, *, password_required: bool = False) ->
         errors["bank_account_number"] = "Enter a valid bank account number."
 
     entity_type = clean_text(body.entity_type)
-    if entity_type not in ENTITY_TYPES:
-        errors["entity_type"] = "Choose the type of entity."
+    if entity_type is not None and entity_type not in ENTITY_TYPES:
+        errors["entity_type"] = "Choose a valid type of entity."
     data["entity_type"] = entity_type
+
+    extra, extra_error = clean_vendor_extra(getattr(body, "extra", None))
+    if extra_error:
+        errors["extra"] = extra_error
+    data["extra"] = extra
+    gst_reg = extra.get("gst_registration")
+    if gst_reg in ("regular", "composition") and not data["gstin"]:
+        errors.setdefault("gstin", "GSTIN is required for a GST-registered vendor.")
+    elif gst_reg == "not_registered" and data["gstin"]:
+        errors["gstin"] = "Leave GSTIN empty when the vendor isn't registered under GST."
+    if extra.get("msme_registered") is True and not data["msme_udyam"]:
+        errors["msme_udyam"] = "Udyam registration number is required for an MSME-registered vendor."
 
     year = body.year_incorporated
     if year is not None and not 1800 <= year <= today_ist().year:
@@ -1008,6 +1059,7 @@ def vendor_out(vendor: dict[str, Any], urls: dict[str, str] | None = None) -> di
         if isinstance(doc, dict):
             docs[kind] = {**doc, "url": urls.get(doc.get("path"))} if urls is not None else dict(doc)
     out["documents"] = docs
+    out["extra"] = vendor.get("extra") or {}
     return out
 
 

@@ -71,6 +71,8 @@ class VendorIn(BaseModel):
     decl_not_debarred: bool = False
     decl_no_conflict: bool = False
     decl_truthful: bool = False
+    # Free-form here; clean_vendor validates keys and values (VENDOR_EXTRA_*).
+    extra: dict[str, Any] | None = None
 
 
 class VendorRegisterIn(VendorIn):

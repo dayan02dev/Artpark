@@ -248,6 +248,66 @@ def test_register_incorporation_certificate_rule(env, client, entity_type, expec
         assert "documents.incorporation_certificate" in r.json()["detail"]["fields"]
 
 
+FULL_EXTRA = {"vendor_type": "supplier_trader", "gst_registration": "regular",
+              "bank_branch": "MG Road", "bank_account_type": "current",
+              "msme_registered": True, "msme_category": "small", "decl_dpdp": True}
+
+
+def test_vendor_extra_round_trips(env, client):
+    _as(["applicant"])
+    body = _vendor_body(env.sb, extra=FULL_EXTRA, msme_udyam="UDYAM-KR-03-0012345")
+    body["documents"]["udyam_certificate"] = _kyc_upload(env.sb, "udyam_certificate")
+    r = client.post("/vendor/register", json=body)
+    assert r.status_code == 201, r.text
+    vendor_id = r.json()["vendor"]["id"]
+    assert r.json()["vendor"]["extra"] == FULL_EXTRA
+    assert env.sb.tables["vendors"][0]["extra"] == FULL_EXTRA
+
+    _as(["vendor"])
+    assert client.get("/vendor/me").json()["vendor"]["extra"] == FULL_EXTRA
+    _as(["tender_admin"], user_id=ADMIN_ID, email="nirav@artpark.in")
+    assert client.get(f"/tender-admin/vendors/{vendor_id}").json()["extra"] == FULL_EXTRA
+    listed = client.get("/tender-admin/vendors").json()["vendors"]
+    assert listed[0]["extra"] == FULL_EXTRA
+
+
+@pytest.mark.parametrize("overrides,field", [
+    ({"extra": {"favourite_colour": "blue"}}, "extra"),
+    ({"extra": {"vendor_type": "wholesaler"}}, "extra"),
+    ({"extra": {"msme_registered": "yes"}}, "extra"),
+    ({"extra": {"bank_branch": "x" * 201}}, "extra"),
+    ({"extra": {"gst_registration": "regular"}, "gstin": None}, "gstin"),
+    ({"extra": {"gst_registration": "not_registered"}}, "gstin"),
+    ({"extra": {"msme_registered": True}}, "msme_udyam"),
+    ({"entity_type": "llp_but_wrong"}, "entity_type"),
+])
+def test_vendor_extra_validation(env, client, overrides, field):
+    _as(["applicant"])
+    r = client.post("/vendor/register", json=_vendor_body(env.sb, **overrides))
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "invalid_vendor"
+    assert field in r.json()["detail"]["fields"]
+    assert env.sb.tables["vendors"] == []
+
+
+def test_entity_type_optional_but_incorporation_certificate_required(env, client):
+    _as(["applicant"])
+    body = _vendor_body(env.sb)
+    del body["entity_type"]
+    del body["documents"]["incorporation_certificate"]
+    r = client.post("/vendor/register", json=body)
+    assert r.status_code == 422
+    assert list(r.json()["detail"]["fields"]) == ["documents.incorporation_certificate"]
+
+    body = _vendor_body(env.sb, extra={"gst_registration": "not_registered"}, gstin=None)
+    del body["entity_type"]
+    del body["documents"]["gst_certificate"]
+    r = client.post("/vendor/register", json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["vendor"]["entity_type"] is None
+    assert r.json()["vendor"]["extra"] == {"gst_registration": "not_registered"}
+
+
 def test_register_rejects_documents_from_another_folder(env, client):
     _as(["applicant"])
     body = _vendor_body(env.sb)
