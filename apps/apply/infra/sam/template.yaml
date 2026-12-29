@@ -500,7 +500,7 @@ Resources:
       QueueName: !Sub artpark-eir-ai-screener-${EnvName}.fifo
       FifoQueue: true
       ContentBasedDeduplication: true
-      VisibilityTimeout: 300
+      VisibilityTimeout: 3600
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt AiScreenerDLQ.Arn
         maxReceiveCount: 3
@@ -533,7 +533,7 @@ Resources:
       FunctionName: !Sub artpark-eir-ai-screener-${EnvName}
       CodeUri: ../../backend/
       Handler: workers.ai_screener.handler.lambda_handler
-      Timeout: 60
+      Timeout: 600
       ReservedConcurrentExecutions: 10
       Environment:
         Variables:
