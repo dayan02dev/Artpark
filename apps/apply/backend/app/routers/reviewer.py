@@ -58,8 +58,30 @@ async def list_assignments(
     user: dict = Depends(get_current_user),
 ) -> dict:
     return {
-        "assignments": reviewer_query.fetch_inbox(user["user_id"], cohorts.resolve_year(year)),
+        "assignments": reviewer_query.fetch_inbox(user["user_id"], _reviewer_year(user["user_id"], year)),
     }
+
+
+def _reviewer_year(user_id: str, year: int | None) -> int | None:
+    """Year for a reviewer list: the requested one, else the staff default when
+    the reviewer has work in it, else their latest year with work, so a new
+    (empty) open cohort doesn't hide the assignments they are still reviewing."""
+    if year or cohorts.resolve_year(None) is None:
+        return cohorts.resolve_year(year)
+    return _reviewer_years(user_id)["default_year"]
+
+
+def _reviewer_years(user_id: str) -> dict:
+    payload = cohort_stats.cohort_years(reviewer_query.reviewer_app_keys(user_id))
+    default = payload["default_year"]
+    if default is None:
+        return payload
+    totals = {y["year"]: y["counts"]["total"] for y in payload["years"]}
+    if not totals.get(default):
+        busy = [y for y, n in totals.items() if n]
+        if busy:
+            payload["default_year"] = max(busy)
+    return payload
 
 
 @router.get(
@@ -68,7 +90,7 @@ async def list_assignments(
 )
 async def get_cohort_years(user: dict = Depends(get_current_user)) -> dict:
     """Year picker; counts cover only the caller's own assigned / reviewed apps."""
-    return cohort_stats.cohort_years(reviewer_query.reviewer_app_keys(user["user_id"]))
+    return _reviewer_years(user["user_id"])
 
 
 @router.get(
@@ -81,7 +103,7 @@ async def get_queue(
 ) -> list[dict]:
     """Spec §4.2 — canonical reviewer queue (replaces the prototype's buildReviewerQueue())
     for one cohort year (default: open cohort, else the latest)."""
-    return reviewer_query.fetch_queue(user["user_id"], cohorts.resolve_year(year))
+    return reviewer_query.fetch_queue(user["user_id"], _reviewer_year(user["user_id"], year))
 
 
 @router.get(
@@ -1102,7 +1124,7 @@ async def get_history(
 ) -> dict:
     """Spec §4.5 — submitted reviews + AI variance + current admin decision,
     for one cohort year (default: open cohort, else the latest)."""
-    return reviewer_query.fetch_history(user["user_id"], cohorts.resolve_year(year))
+    return reviewer_query.fetch_history(user["user_id"], _reviewer_year(user["user_id"], year))
 
 
 @router.get(

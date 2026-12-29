@@ -6,7 +6,8 @@ table it lives in), so a TIR application moved to VIP counts for VIP.
 
 For a programme, a new application (draft creation, and submit) is blocked when
 the applicant has, in that programme:
-  * a selected application (offered / onboarded / accepted / jury_review)  -> 'selected'
+  * a selected application (offered / onboarded / accepted)  -> 'selected'
+    (jury_review is a shortlist with the final decision pending, so it is 'active')
   * any other application still in play (not rejected / withdrawn)         -> 'active'
   * a submission less than `reapply_cooldown_months` calendar months ago,
     whatever its status (withdrawn counts too)                             -> 'cooldown'
@@ -32,7 +33,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 TRACKS = ("tir", "sip")
 PROGRAMME_NAMES = {"tir": "TIR", "sip": "VIP"}
 
-SELECTED_STATUSES = frozenset({"offered", "onboarded", "accepted", "jury_review"})
+SELECTED_STATUSES = frozenset({"offered", "onboarded", "accepted"})
 INACTIVE_STATUSES = frozenset({"rejected", "withdrawn"})
 
 # Columns the gate needs from each application row.

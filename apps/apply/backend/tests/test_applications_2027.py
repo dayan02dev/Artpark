@@ -256,7 +256,7 @@ def test_active_and_selected_block_without_date():
     sel = reapply.evaluate("sip", [_hist("sip", "onboarded", "2024-01-01T00:00:00+00:00")], [])
     assert (sel.eligible, sel.reason) == (False, "selected")
     jury = reapply.evaluate("tir", [_hist("tir", "jury_review", "2024-01-01T00:00:00+00:00")], [])
-    assert jury.reason == "selected"
+    assert (jury.eligible, jury.reason) == (False, "active")
 
 
 def test_rejected_after_cooldown_can_reapply():
@@ -676,3 +676,22 @@ def test_override_then_new_draft_allowed(client, fake, as_user):
     fake.tables["reapply_overrides"].append({"id": "ov9", "user_id": UID, "track": "sip", "used_at": None})
     assert client.get("/sip-applications/me").status_code == 200
 
+
+
+def test_reviewer_default_year_falls_back_to_latest_year_with_work(monkeypatch):
+    from app.routers import reviewer as reviewer_mod
+    monkeypatch.setattr(settings, "feature_year_filter", True)
+    monkeypatch.setattr(cohorts, "list_cohorts", lambda: [_cohort(2027), _cohort(2026, state="in_review")])
+    monkeypatch.setattr(reviewer_mod.reviewer_query, "reviewer_app_keys", lambda uid: set())
+
+    def years(counts):
+        return lambda keys: {"default_year": cohorts.resolve_year(None), "years": [
+            {"year": y, "counts": {"total": n, "tir": n, "vip": 0, "rdi": 0}} for y, n in counts.items()]}
+
+    monkeypatch.setattr(reviewer_mod.cohort_stats, "cohort_years", years({2027: 0, 2026: 5}))
+    assert reviewer_mod._reviewer_year(UID, None) == 2026  # open cohort empty for them
+    assert reviewer_mod._reviewer_year(UID, 2027) == 2027  # explicit pick wins
+    monkeypatch.setattr(reviewer_mod.cohort_stats, "cohort_years", years({2027: 1, 2026: 5}))
+    assert reviewer_mod._reviewer_year(UID, None) == 2027
+    monkeypatch.setattr(reviewer_mod.cohort_stats, "cohort_years", years({2027: 0, 2026: 0}))
+    assert reviewer_mod._reviewer_year(UID, None) == 2027  # no work anywhere: staff default
