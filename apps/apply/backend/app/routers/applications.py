@@ -7,6 +7,12 @@ Endpoints (all require auth via `get_current_user`):
     POST   /applications/me/submit      strict validate → status='submitted'
     GET    /applications/me/completion  completion_pct + missing_required_fields
 
+Intake and re-apply gate
+    A NEW draft is created only while the TIR intake is open
+    (cohorts.intake_open) and the re-apply gate (services/reapply) allows it;
+    it carries cohort_year = cohorts.intake_year(). Submit re-checks both.
+    Closed → 403 tir_submissions_closed; gate → 403 {"detail": reapply_locked}.
+
 Rate limits (per spec; enforced via utils/rate_limit.per_user_rate_limit):
     GET    /me              60/min/user
     PATCH  /me              30/min/user
@@ -17,8 +23,9 @@ Design notes
     * Admin client bypasses RLS because we've already verified the caller via
       `get_current_user`. Every DB call is filtered by `user_id = caller`.
     * PATCH re-computes `completion_pct` server-side after applying the patch.
-    * Submit runs the same required-field set that completion uses, plus
-      per-field format rules (phone, URL, email, word-count mins).
+    * Submit enforces services/submission_rules (the 2027 question set):
+      hidden answers are cleared, then any gap → 422 {"detail": incomplete}.
+      On success the row is stamped with its cohort year + display number.
     * Email confirmation on submit is best-effort: if the SES service fails
       or isn't configured, we log a warning and still return success to the
       applicant. The submission is already written.
@@ -27,16 +34,14 @@ Design notes
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
-from pydantic import HttpUrl, TypeAdapter, ValidationError
+from pydantic import ValidationError
 
-from ..config import settings
 from ..deps import get_current_user, require_track
 from ..models.application import (
     ApplicationRead,
@@ -44,8 +49,9 @@ from ..models.application import (
     CompletionStatus,
     SubmissionResult,
 )
-from ..services import sqs_publisher
+from ..services import cohorts, reapply, sqs_publisher, submission_rules
 from ..services.edit_window import edit_deadline_for, is_edit_open
+from ..services.stats import compose_display_id
 from ..supabase_client import get_admin_client
 from ..utils.rate_limit import (
     check_rate,
@@ -66,52 +72,6 @@ router = APIRouter(
 # ─── Config: which columns are writable / required / enum-valued ─────
 
 WRITABLE_FIELDS: set[str] = set(ApplicationUpdate.model_fields.keys())
-
-# Required *always* (independent of conditionals). Stamped first during
-# required-field computation.
-ALWAYS_REQUIRED: list[str] = [
-    # basic
-    "basic_has_team", "basic_full_name", "basic_phone", "basic_email",
-    "basic_org", "basic_degree",
-    # Bucket 3: replaced `basic_incubators` (single open-text) with the
-    # two-step `incubator_association` (Yes/No) + conditional `incubator_details`.
-    "basic_incubator_association",
-    "basic_hear_about",
-    # problem — manager's spec asks problemDescribe always (no longer gated).
-    "problem_defined", "problem_describe",
-    # solution — manager's spec drops tenX/hurdles/moat/nationalScale/customers
-    # in favour of a single optional `contrarian_insight`. stage stays in
-    # the DB column under solution_* but is rendered in the Execution section.
-    "solution_stage", "solution_describe", "solution_core_tech",
-    # execution — manager's spec drops `budget` and `evidence_deck`, adds
-    # `infrastructure` as a required column. `failure` was required in the
-    # pre-spec wizard but is optional in the new spec, so it leaves this list.
-    "execution_milestone", "execution_infrastructure",
-    # NOTE: resume_file_id is intentionally NOT required (2026-05-27). Resume,
-    # LinkedIn, and GitHub are all optional now — see _MANDATORY_FIELDS.
-    # declarations (newsletter is optional)
-    "declaration_truthful", "declaration_ref_checks", "declaration_terms",
-]
-
-# Word-count minimums — intentionally empty for launch day. The presence
-# check (_is_filled) still rejects blank submissions, and reviewers can
-# manually down-rank applications with shallow answers. Re-introducing
-# these minimums is a future UX task: surface them *during* field entry
-# (with a live word counter) rather than only at submit time, so users
-# aren't surprised at the end of the wizard.
-LONG_TEXT_MIN_WORDS: dict[str, int] = {}
-
-# E.164-friendly — +?<7–15 digits>, optionally with spaces/hyphens/parens in between.
-_PHONE_RE = re.compile(r"^\+?[\d][\d\s\-\(\)]{5,19}$")
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
-# Identity & Links fields. As of 2026-05-27 these are OPTIONAL — submission
-# is never blocked on them (business decision: requiring resume + LinkedIn +
-# GitHub for every TIR applicant was blocking non-software / hardware founders
-# who don't have a GitHub). Kept as an empty tuple so the submit handler's
-# blocking branch and the validator presence-check below become no-ops while
-# the field list stays defined in one place if we ever re-enable.
-_MANDATORY_FIELDS: tuple[str, ...] = ()
 
 # Declaration fields that must remain True on a submitted application.
 # Attempting to PATCH any of these to a non-true value after submission
@@ -154,180 +114,6 @@ def _error(status_code: int, code: str, message: str, **extra: Any) -> JSONRespo
 
 def _new_request_id() -> str:
     return uuid.uuid4().hex[:12]
-
-
-# ─── Required / completion / validation helpers ──────────────────────
-
-def _is_filled(value: Any) -> bool:
-    """Is `value` considered present for completion purposes?"""
-    if value is None:
-        return False
-    if isinstance(value, str) and not value.strip():
-        return False
-    if isinstance(value, list):
-        if not value:
-            return False
-        # basic_teammates: require at least one fully-filled member.
-        if all(isinstance(m, dict) for m in value):
-            filled = [
-                m for m in value
-                if m.get("email") and m.get("fullName") and m.get("phone") and m.get("org")
-            ]
-            return bool(filled)
-        return True
-    if isinstance(value, dict) and not value:
-        return False
-    if isinstance(value, bool):
-        return value  # False counts as unfilled for declarations
-    return True
-
-
-def _required_fields(row: dict[str, Any]) -> list[str]:
-    """Required fields given the current answer state (applies conditionals)."""
-    required = list(ALWAYS_REQUIRED)
-
-    if row.get("basic_has_team") == "Yes — I have co-founders":
-        required.append("basic_teammates")
-
-    # Bucket 3: incubator details only required if user said Yes.
-    if row.get("basic_incubator_association") == "Yes":
-        required.append("basic_incubator_details")
-
-    # Bucket 3: willBreak (the technical-hurdles question, stored in
-    # execution_will_break) is asked only when stage isn't "Still exploring".
-    stage = row.get("solution_stage")
-    if stage and stage != "Still exploring":
-        required.append("execution_will_break")
-
-    return required
-
-
-def _completion_pct(row: dict[str, Any]) -> tuple[int, list[str]]:
-    required = _required_fields(row)
-    if not required:
-        return 0, required
-    missing = [f for f in required if not _is_filled(row.get(f))]
-    pct = round((len(required) - len(missing)) / len(required) * 100)
-    return pct, missing
-
-
-# Cached adapter so HttpUrl validation is quick.
-_HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
-
-
-def _is_valid_http_url(s: str) -> bool:
-    try:
-        _HTTP_URL_ADAPTER.validate_python(s)
-    except ValidationError:
-        return False
-    return True
-
-
-def _validate_submission(row: dict[str, Any]) -> tuple[list[str], list[dict[str, str]]]:
-    """Strict validation for POST /submit.
-
-    Returns (missing_required, invalid_fields). Invalid entries look like
-    {"field": "<col>", "reason": "<why>"}.
-    """
-    missing: list[str] = []
-    invalid: list[dict[str, str]] = []
-
-    # ── Presence ─────────────────────────────────────────────────
-    for field in _required_fields(row):
-        if not _is_filled(row.get(field)):
-            missing.append(field)
-
-    # Declarations: required ones must be true (checkbox off is still "draft-valid").
-    for d in ("declaration_truthful", "declaration_ref_checks", "declaration_terms"):
-        if row.get(d) is not True and d not in missing:
-            missing.append(d)
-
-    # ── Format rules ─────────────────────────────────────────────
-    full_name = row.get("basic_full_name")
-    if full_name is not None:
-        stripped = full_name.strip()
-        if not (2 <= len(stripped) <= 200):
-            invalid.append({"field": "basic_full_name",
-                            "reason": "must be 2–200 characters"})
-
-    phone = row.get("basic_phone")
-    if phone and not _PHONE_RE.match(phone.strip()):
-        invalid.append({"field": "basic_phone",
-                        "reason": "not a valid phone number (use + and digits, 7–20 total)"})
-
-    email = row.get("basic_email")
-    if email and not _EMAIL_RE.match(email.strip()):
-        invalid.append({"field": "basic_email", "reason": "not a valid email address"})
-
-    # Video URL is optional — if the user typed a non-URL we treat it as
-    # if they left it blank rather than blocking submission. (Reviewers will
-    # simply not see a video link in that case.) Launch-day pragmatic choice;
-    # a proper fix surfaces URL validity live in the input component.
-    video_url = row.get("evidence_video_url")
-    if video_url and not _is_valid_http_url(video_url):
-        log.info(
-            "submit: ignoring invalid evidence_video_url",
-            extra={"field": "evidence_video_url"},
-        )
-
-    # Long-text word counts — only applied when the field is filled.
-    for field, min_w in LONG_TEXT_MIN_WORDS.items():
-        text = row.get(field)
-        if not text or not isinstance(text, str):
-            continue
-        word_count = len(text.split())
-        if word_count < min_w:
-            invalid.append({
-                "field": field,
-                "reason": f"needs at least {min_w} words (got {word_count})",
-            })
-
-    # Teammates shape — when present, every entry must have the four fields.
-    teammates = row.get("basic_teammates")
-    if isinstance(teammates, list):
-        for i, m in enumerate(teammates):
-            if not isinstance(m, dict):
-                invalid.append({"field": f"basic_teammates[{i}]",
-                                "reason": "must be an object"})
-                continue
-            # Only flag as invalid if partially filled (fully empty is just missing).
-            partially = any(m.get(k) for k in ("email", "fullName", "phone", "org"))
-            if partially:
-                missing_keys = [k for k in ("email", "fullName", "phone", "org") if not m.get(k)]
-                if missing_keys:
-                    invalid.append({
-                        "field": f"basic_teammates[{i}]",
-                        "reason": f"missing: {', '.join(missing_keys)}",
-                    })
-
-    # ── Identity & links (mandatory per spec 2026-05-22) ────────────
-    # Presence-only via _is_filled keeps the existing missing[] semantics.
-    for field in _MANDATORY_FIELDS:
-        if not _is_filled(row.get(field)):
-            missing.append(field)
-
-    # URL format & length — DB has the same regex in a CHECK constraint,
-    # but we run it here so the wizard surfaces a clear error before the
-    # submit hits the DB.
-    li = row.get("linkedin_url")
-    if li and isinstance(li, str):
-        if len(li) > 500:
-            invalid.append({"field": "linkedin_url",
-                            "reason": "must be 500 characters or fewer"})
-        elif "linkedin.com/" not in li.lower():
-            invalid.append({"field": "linkedin_url",
-                            "reason": "must be a linkedin.com URL"})
-
-    gh = row.get("github_url")
-    if gh and isinstance(gh, str):
-        if len(gh) > 500:
-            invalid.append({"field": "github_url",
-                            "reason": "must be 500 characters or fewer"})
-        elif "github.com/" not in gh.lower():
-            invalid.append({"field": "github_url",
-                            "reason": "must be a github.com URL"})
-
-    return missing, invalid
 
 
 # ─── DB access (small helpers so tests can monkey-patch) ─────────────
@@ -389,9 +175,10 @@ def _is_editable(row: dict[str, Any]) -> bool:
     return row.get("status") in _EDITABLE_STATUSES and is_edit_open("tir")
 
 
-# TIR intake-close gate. When settings.tir_submissions_closed is true, no NEW
-# TIR application may be started or submitted. Existing rows are untouched, so
-# applicants who already have a draft/submission keep full access. SIP/VIP is a
+# TIR intake-close gate. While cohorts.intake_open("tir") is false (no open
+# cohort with tir_open, or the TIR_SUBMISSIONS_CLOSED kill switch), no NEW TIR
+# application may be started or submitted. Existing rows are untouched, so
+# applicants who already have a draft/submission keep read access. SIP/VIP is a
 # separate router and is unaffected.
 _TIR_CLOSED_CODE = "tir_submissions_closed"
 _TIR_CLOSED_MSG = "TIR applications are closed; new applications are no longer accepted."
@@ -401,17 +188,55 @@ def _tir_closed_response() -> JSONResponse:
     return _error(status.HTTP_403_FORBIDDEN, _TIR_CLOSED_CODE, _TIR_CLOSED_MSG)
 
 
+def _locked_response(gate: reapply.Eligibility) -> JSONResponse:
+    return JSONResponse(status_code=status.HTTP_403_FORBIDDEN,
+                        content={"detail": reapply.locked_detail(gate)})
+
+
 def _create_draft(user_id: str) -> dict[str, Any]:
     res = (
         get_admin_client()
         .table("tir_applications")
-        .insert({"user_id": user_id})
+        .insert({"user_id": user_id, "cohort_year": cohorts.intake_year()})
         .execute()
     )
     rows = res.data or []
     if not rows:
         raise RuntimeError("insert returned no rows")
     return rows[0]
+
+
+def _start_draft(user_id: str) -> dict[str, Any] | JSONResponse:
+    """New draft for the open intake, or the 403 that refuses it."""
+    if not cohorts.intake_open("tir"):
+        return _tir_closed_response()
+    gate = reapply.check(user_id, "tir")
+    if not gate.eligible:
+        return _locked_response(gate)
+    return _create_draft(user_id)
+
+
+def _resume_upload_exists(user_id: str, resume_file_id: Any) -> bool:
+    """The CV id must point at this user's own upload (a client can't PATCH a
+    fabricated UUID past the upload step)."""
+    res = (
+        get_admin_client()
+        .table("tir_resume_uploads")
+        .select("id")
+        .eq("id", str(resume_file_id))
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    return bool(res.data)
+
+
+def _stamp_submission(application_id: str, year: int) -> int:
+    """cohort_year + the year's display number (migration 050 stamp_submission)."""
+    res = get_admin_client().rpc(
+        "stamp_submission", {"p_track": "tir", "p_id": application_id, "p_year": year},
+    ).execute()
+    return int(res.data)
 
 
 def _update_application(application_id: str, patch: dict[str, Any]) -> dict[str, Any]:
@@ -482,16 +307,16 @@ def _send_submission_email(user_id: str, email: str, full_name: str, application
     dependencies=[Depends(_rl_get)],
 )
 async def get_application(current_user: dict = Depends(get_current_user)):
-    """Fetch the caller's application row; auto-create a draft if missing."""
+    """Fetch the caller's open draft; auto-create one if missing (intake open
+    and re-apply gate passed). An existing draft is returned even while the
+    gate is locked — submit is what refuses it."""
     req_id = _new_request_id()
     user_id = current_user["user_id"]
 
     try:
-        row = _fetch_application(user_id)
-        if row is None:
-            if settings.tir_submissions_closed:
-                return _tir_closed_response()
-            row = _create_draft(user_id)
+        row = _fetch_application(user_id) or _start_draft(user_id)
+        if isinstance(row, JSONResponse):
+            return row
     except Exception:
         log.exception("applications.get failed", extra={"request_id": req_id, "user_id": user_id})
         return _error(
@@ -569,11 +394,9 @@ async def patch_application(
 
     # Fetch current row — enforce 'draft' status.
     try:
-        current_row = _fetch_application(user_id)
-        if current_row is None:
-            if settings.tir_submissions_closed:
-                return _tir_closed_response()
-            current_row = _create_draft(user_id)
+        current_row = _fetch_application(user_id) or _start_draft(user_id)
+        if isinstance(current_row, JSONResponse):
+            return current_row
     except Exception:
         log.exception("applications.patch fetch failed",
                       extra={"request_id": req_id, "user_id": user_id})
@@ -592,7 +415,7 @@ async def patch_application(
 
     # Compute new completion_pct from the merged state so the DB row stays fresh.
     merged = {**current_row, **patch_dict}
-    new_pct, _missing = _completion_pct(merged)
+    new_pct, _missing = submission_rules.completion("tir", merged)
     patch_dict["completion_pct"] = new_pct
 
     try:
@@ -716,7 +539,7 @@ async def submit_application(
 
     # TIR intake closed → reject all submissions (incl. existing drafts) before
     # touching rate budget or the DB.
-    if settings.tir_submissions_closed:
+    if not cohorts.intake_open("tir"):
         return _tir_closed_response()
 
     # Check-only — raises 429 if over quota without consuming a slot.
@@ -747,85 +570,55 @@ async def submit_application(
             f"Application is already {row.get('status')}.",
         )
 
-    # Cross-track submission lock REMOVED 2026-05-26 per business decision —
-    # applicants may now submit to BOTH tracks. The prior block (Task 10 of
-    # the SIP cutover plan) is preserved in git history if we need to revert.
+    # Hidden answers are cleared first so a stale answer to a question the
+    # applicant can no longer see never blocks (or reaches reviewers).
+    cleared = submission_rules.hidden_answer_patch("tir", row)
+    candidate = {**row, **cleared}
+    errors, warnings = submission_rules.validate("tir", candidate)
 
-    # Validation pass — most fields stay soft per product policy
-    # (applicants can ship with shallow answers; reviewers see "not
-    # provided"), but the three Identity & Links fields added on
-    # 2026-05-22 are hard-required.
-    missing, invalid = _validate_submission(row)
-
-    # Storage-existence check for resume_file_id — defense-in-depth so a
-    # client can't bypass the upload step by PATCHing a fabricated UUID.
-    # Done in the handler (not the validator) so the validator stays a pure
-    # function unit-testable without a DB.
-    rfi = row.get("resume_file_id")
-    if rfi and "resume_file_id" not in missing:
-        try:
-            res = (
-                get_admin_client()
-                .table("tir_resume_uploads")
-                .select("id")
-                .eq("id", str(rfi))
-                .eq("user_id", user_id)
-                .limit(1)
-                .execute()
-            )
-            if not (res.data or []):
-                invalid.append({"field": "resume_file_id",
-                                "reason": "no matching upload on file"})
-        except Exception:
-            log.exception("submit: resume_file_id existence check failed",
-                          extra={"request_id": req_id, "user_id": user_id})
-            invalid.append({"field": "resume_file_id",
-                            "reason": "could not verify uploaded file"})
-
-    blocking_missing = [f for f in missing if f in _MANDATORY_FIELDS]
-    blocking_invalid = [i for i in invalid if i["field"] in _MANDATORY_FIELDS]
-    if blocking_missing or blocking_invalid:
-        log.info(
-            "applications.submit blocked — mandatory fields missing/invalid",
-            extra={
-                "request_id": req_id,
-                "user_id": user_id,
-                "missing_fields": blocking_missing,
-                "invalid_fields": blocking_invalid,
-                "all_missing_fields": sorted(set(missing)),
-                "all_invalid_fields": invalid,
-                "completion_pct": row.get("completion_pct"),
-            },
-        )
-        return _error(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "incomplete_application",
-            "Please complete required fields before submitting.",
-            missing_fields=blocking_missing,
-            invalid_fields=blocking_invalid,
-        )
-
-    if missing or invalid:
-        log.info(
-            "applications.submit accepted with gaps",
-            extra={
-                "request_id": req_id,
-                "user_id": user_id,
-                "missing_fields": sorted(set(missing)),
-                "invalid_fields": invalid,
-                "completion_pct": row.get("completion_pct"),
-            },
-        )
-
-    # Compute the snapshot completion_pct from the current row so we
-    # don't lie and stamp 100% on a partial submission.
-    snapshot_pct, _ = _completion_pct(row)
-
-    # Flip status — submitted_at is stamped by the DB trigger.
     try:
+        gate = reapply.check(user_id, "tir")
+        if "resume_file_id" not in errors and not _resume_upload_exists(
+            user_id, candidate.get("resume_file_id")
+        ):
+            errors["resume_file_id"] = "We couldn't find your CV. Please upload it again."
+    except Exception:
+        log.exception("applications.submit checks failed",
+                      extra={"request_id": req_id, "user_id": user_id})
+        return _error(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "fetch_failed",
+            f"Could not check your application (ref {req_id}).",
+        )
+
+    if not gate.eligible:
+        return _locked_response(gate)
+
+    if errors:
+        log.info(
+            "applications.submit blocked — incomplete",
+            extra={"request_id": req_id, "user_id": user_id, "fields": sorted(errors)},
+        )
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"detail": {
+                "code": "incomplete",
+                "message": "Please complete the highlighted answers before submitting.",
+                "fields": errors,
+                "warnings": warnings,
+            }},
+        )
+
+    # Stamp cohort year + the year's display number BEFORE the status flip: a
+    # failed stamp leaves a plain draft, and a re-stamp keeps the number.
+    year = cohorts.intake_year()
+    try:
+        display_seq = _stamp_submission(row["id"], year)
+        # Flip status — submitted_at is stamped by the DB trigger.
         submitted = _update_application(row["id"], {
+            **cleared,
             "status": "submitted",
-            "completion_pct": snapshot_pct,
+            "completion_pct": submission_rules.completion("tir", candidate)[0],
         })
     except Exception:
         log.exception("applications.submit update failed",
@@ -835,6 +628,14 @@ async def submit_application(
             "submit_failed",
             f"Could not submit application (ref {req_id}).",
         )
+    display_id = compose_display_id("tir", display_seq)
+
+    if gate.override_id:
+        try:
+            reapply.consume_override(gate.override_id, submitted["id"])
+        except Exception:
+            log.exception("applications.submit override consume failed",
+                          extra={"request_id": req_id, "override_id": gate.override_id})
 
     # Consume the rate-limit slot now — a SUCCESSFUL submit burns one of the
     # 5/hour/user allowance. (Idempotent re-submits of an already-submitted
@@ -845,7 +646,8 @@ async def submit_application(
     _audit(
         user_id=user_id,
         action="application.submitted",
-        metadata={"application_id": submitted["id"]},
+        metadata={"application_id": submitted["id"], "cohort_year": year,
+                  "display_id": display_id, "reapply_override": gate.override_id},
         request=request,
     )
 
@@ -870,6 +672,8 @@ async def submit_application(
         ok=True,
         application_id=submitted["id"],
         submitted_at=submitted_at_dt,
+        display_id=display_id,
+        cohort_year=year,
     )
 
 
@@ -919,11 +723,9 @@ async def list_submitted_applications(current_user: dict = Depends(get_current_u
 async def get_completion(current_user: dict = Depends(get_current_user)):
     user_id = current_user["user_id"]
     try:
-        row = _fetch_application(user_id)
-        if row is None:
-            if settings.tir_submissions_closed:
-                return _tir_closed_response()
-            row = _create_draft(user_id)
+        row = _fetch_application(user_id) or _start_draft(user_id)
+        if isinstance(row, JSONResponse):
+            return row
     except Exception:
         log.exception("applications.completion fetch failed", extra={"user_id": user_id})
         return _error(
@@ -932,7 +734,7 @@ async def get_completion(current_user: dict = Depends(get_current_user)):
             "Could not load completion status.",
         )
 
-    pct, missing = _completion_pct(row)
+    pct, missing = submission_rules.completion("tir", row)
     return CompletionStatus(
         completion_pct=pct,
         missing_required_fields=missing,

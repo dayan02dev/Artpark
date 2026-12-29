@@ -238,15 +238,24 @@ def stage_for_app(app: dict, decisions: dict, signed: set) -> str | None:
                           (key[0], key[1], REACHED_FINAL) in decisions)
 
 
+def is_rdi(row: dict, native_track: str | None = None) -> bool:
+    """True for a VIP app that applied to the RDI Scheme: EFFECTIVE track sip
+    and ``rdi_apply == 'Yes'``. A VIP app moved to TIR keeps its RDI answers
+    but is not RDI. ``native_track`` for rows not stamped with ``track``."""
+    eff = row.get("moved_to_track") or native_track or row.get("track")
+    return eff == "sip" and row.get("rdi_apply") == "Yes"
+
+
 def build_pipeline_breakdown(apps: list[dict], decision_rows: list[dict],
                              ic_rows: list[dict]) -> dict:
     """Pure: the C1 ``pipeline_breakdown`` block. `apps` rows carry
-    ``track`` (native), ``id``, ``status``, ``moved_to_track``; by_track uses
-    the EFFECTIVE track."""
+    ``track`` (native), ``id``, ``status``, ``moved_to_track`` (+ ``rdi_apply``
+    on sip); by_track uses the EFFECTIVE track. ``by_track["rdi"]`` is the RDI
+    subset of sip (already counted in sip and the total)."""
     decisions = latest_decisions_by_gate(decision_rows)
     signed = ic_all_signed_keys(ic_rows)
     out = _empty_bucket()
-    by_track = {t: _empty_bucket() for t in TRACKS}
+    by_track = {t: _empty_bucket() for t in (*TRACKS, "rdi")}
     for a in apps:
         stage = stage_for_app(a, decisions, signed)
         if stage is None:
@@ -263,8 +272,12 @@ def build_pipeline_breakdown(apps: list[dict], decision_rows: list[dict],
         out["stages"][stage] += 1
         if held_passed:
             out["_passed_gate1_held"] = out.get("_passed_gate1_held", 0) + 1
-        eff = by_track.get(a.get("moved_to_track") or a.get("track"))
-        if eff is not None:
+        buckets = [by_track.get(a.get("moved_to_track") or a.get("track"))]
+        if is_rdi(a):
+            buckets.append(by_track["rdi"])
+        for eff in buckets:
+            if eff is None:
+                continue
             eff["total"] += 1
             eff["stages"][stage] += 1
             if held_passed:
@@ -274,15 +287,24 @@ def build_pipeline_breakdown(apps: list[dict], decision_rows: list[dict],
     return out
 
 
-def fetch_app_status_rows() -> list[dict]:
+def _status_query(sb, track: str, year: int | None):
+    cols = "id,user_id,status,moved_to_track,cohort_year" + (
+        ",rdi_apply" if track == "sip" else "")
+    q = sb.table(_track_table(track)).select(cols)
+    if year is not None:
+        q = q.eq("cohort_year", year)
+    return q.order("id")
+
+
+def fetch_app_status_rows(year: int | None = None) -> list[dict]:
     """Every application row (drafts included) on both tables, projected to
-    id/user_id/status/moved_to_track and stamped with its NATIVE ``track``."""
+    id/user_id/status/moved_to_track/cohort_year (+ rdi_apply on sip) and
+    stamped with its NATIVE ``track``. ``year`` limits to one cohort year."""
     out: list[dict] = []
     for track in TRACKS:
         try:
             sb = get_admin_client()
-            rows = _fetch_all(lambda: sb.table(_track_table(track))
-                              .select("id,user_id,status,moved_to_track").order("id"))
+            rows = _fetch_all(lambda sb=sb, track=track: _status_query(sb, track, year))
         except Exception as exc:
             # Never drop a whole track silently ("Applications submitted" would
             # lose every VIP app and still answer 200).

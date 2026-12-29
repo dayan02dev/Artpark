@@ -10,7 +10,7 @@ log = logging.getLogger(__name__)
 
 # Priority order (highest first) and relative weights for budget_texts.
 _PRIORITY_WEIGHTS = [
-    ("deck", 4), ("template", 3), ("traction", 3), ("milestones", 2),
+    ("deck", 4), ("rdi_project", 3), ("template", 3), ("traction", 3), ("milestones", 2),
     ("cap_table", 2), ("patents", 1), ("cv", 1),
 ]
 PRIORITY = [k for k, _ in _PRIORITY_WEIGHTS]

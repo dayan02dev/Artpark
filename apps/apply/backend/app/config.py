@@ -149,6 +149,21 @@ class Settings(BaseSettings):
     # Flip via the SIP_SUBMISSIONS_CLOSED env var — no code change to reopen.
     sip_submissions_closed: bool = False
 
+    # ── Cohort years, RDI, re-apply gate (050_applications_2027) ─
+    # Intake is open for a track when the application_cohorts row with
+    # state='open' has <track>_open = true AND the *_SUBMISSIONS_CLOSED kill
+    # switch above is false. Each feature below can be switched off alone.
+    feature_rdi: bool = True               # RDI Scheme step inside VIP
+    feature_year_filter: bool = True       # ?year= on staff lists/stats
+    feature_reapply_gate: bool = True      # 4-month per-programme gate
+    # One application per programme every N calendar months, counted from the
+    # applicant's last submission to that programme (withdrawn counts too).
+    reapply_cooldown_months: int = Field(default=4, ge=0, le=36)
+    # Scope of the gate: only "programme" (TIR and VIP independent; RDI follows VIP).
+    reapply_scope: Literal["programme"] = "programme"
+    # Anonymous CV parse in the public wizards (POST /resume/parse-preview).
+    resume_preview_per_hour: int = Field(default=6, ge=0, le=100)
+
     # ── Founder Portal soft-launch allow-list ───────────────────
     # Comma-separated emails permitted to open the TIR post-onboarding
     # Founder Portal. While non-empty this is a HARD gate layered on top of

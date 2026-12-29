@@ -44,6 +44,7 @@ def _canned_score():
         summary="canned", raw_response="{}", model="test",
         new_industry_proposal=None, industry_confidence=None,
         industry_category_id=None, project_name="Test Project", sections=None,
+        rdi_extraction=None, rdi_flags=None,
     )
 
 
@@ -84,8 +85,11 @@ def install_fake_db(monkeypatch, fake: FakeSupabase):
             monkeypatch.setattr(mod, name, lambda *a, **k: None, raising=False)
         monkeypatch.setattr(mod, "_audit", lambda **k: None, raising=False)
         monkeypatch.setattr(mod, "_send_submission_email", lambda **k: None, raising=False)
-        monkeypatch.setattr(mod, "_completion_pct", lambda row: (100, []), raising=False)
-        monkeypatch.setattr(mod, "_validate_submission", lambda row: ([], []), raising=False)
+        monkeypatch.setattr(mod.submission_rules, "validate", lambda track, row: ({}, {}))
+        monkeypatch.setattr(mod, "_resume_upload_exists", lambda uid, rid: True)
+        monkeypatch.setattr(mod, "_stamp_submission", lambda aid, year: 27001)
+        monkeypatch.setattr(mod.reapply, "load_history", lambda uid: [])
+        monkeypatch.setattr(mod.reapply, "load_overrides", lambda uid: [])
         monkeypatch.setattr(mod.sqs_publisher, "publish",
                             lambda aid, track: published.append((aid, track)), raising=False)
 

@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 SECTION_KEYS: tuple[str, ...] = (
     "what", "why", "product", "tech", "competitors", "market", "team", "milestones", "funds", "risks",
 )
+# RDI Scheme sections: present only in memos of RDI applications (VIP + rdi_apply Yes).
+RDI_SECTION_KEYS: tuple[str, ...] = ("rdi_ask", "rdi_project", "rdi_funds", "rdi_questions")
 WHY_LABELS: tuple[str, ...] = (
     "Today", "Getting worse", "Why others can't", "Hard to copy", "Proof so far", "Plan B",
 )
@@ -180,6 +182,30 @@ class Risks(_Leaf):
         return out
 
 
+class RdiAsk(_Leaf):
+    rows: list[HolderOrFundRow] = []  # [part, amount, note]
+    total: str = ""                   # total round size
+    uncovered: str = ""
+    note: Bullets = ""
+
+
+class RdiProject(_Leaf):
+    findings: Bullets = ""  # where the project stands, per the RDI project document
+    target: Bullets = ""    # what the project will build / achieve
+    amount_asked: str = ""
+    note: Bullets = ""
+
+
+class RdiFunds(_Leaf):
+    rows: list[HolderOrFundRow] = []  # [category, key items, percent, amount]
+    total: str = ""
+    note: Bullets = ""
+
+
+class RdiQuestions(_Leaf):
+    questions: list[str] = []
+
+
 class Sections(_Leaf):
     what: What
     why: Why
@@ -191,6 +217,10 @@ class Sections(_Leaf):
     milestones: Milestones
     funds: Funds
     risks: Risks
+    rdi_ask: RdiAsk | None = None
+    rdi_project: RdiProject | None = None
+    rdi_funds: RdiFunds | None = None
+    rdi_questions: RdiQuestions | None = None
 
 
 class PerSection(_Leaf):
@@ -204,6 +234,10 @@ class PerSection(_Leaf):
     milestones: str
     funds: str
     risks: str
+    rdi_ask: str | None = None
+    rdi_project: str | None = None
+    rdi_funds: str | None = None
+    rdi_questions: str | None = None
 
 
 class Recommendation(_Leaf):
@@ -277,6 +311,7 @@ _SNAP_KEYS = ("ask", "instrument", "sector", "stage", "location", "team")
 _SECTION_LIST_KEY = {
     "what": "paragraphs", "why": "rows", "product": "offers", "tech": "rows", "competitors": "groups",
     "market": "rows", "team": "members", "milestones": "rows", "funds": "rows", "risks": "rows",
+    "rdi_ask": "rows", "rdi_project": "findings", "rdi_funds": "rows", "rdi_questions": "questions",
 }
 
 
@@ -288,8 +323,11 @@ _WHY_BY_NORM = {_norm(lab): lab for lab in WHY_LABELS}
 
 
 class _Salvager:
-    def __init__(self) -> None:
+    def __init__(self, rdi: bool | None = None) -> None:
         self.notes: list[str] = []
+        # True: an RDI application (missing RDI sections are filled); False: not one
+        # (RDI sections are dropped); None: keep whatever RDI sections are present.
+        self.rdi = rdi
 
     def note(self, path: str, what: str) -> None:
         self.notes.append(f"{path}: {what}")
@@ -546,6 +584,29 @@ class _Salvager:
         s["note"] = self.bullets(s.get("note"), f"{p}.note")
         return s
 
+    def rdi_ask(self, s: dict, p: str) -> dict:
+        s["rows"] = self.rows(s.get("rows"), f"{p}.rows", scalars=True) if s.get("rows") is not None else []
+        s["total"] = self.opt_text(s.get("total"), f"{p}.total")
+        s["uncovered"] = self.opt_text(s.get("uncovered"), f"{p}.uncovered")
+        s["note"] = self.bullets(s.get("note"), f"{p}.note")
+        return s
+
+    def rdi_project(self, s: dict, p: str) -> dict:
+        for k in ("findings", "target", "note"):
+            s[k] = self.bullets(s.get(k), f"{p}.{k}")
+        s["amount_asked"] = self.opt_text(s.get("amount_asked"), f"{p}.amount_asked")
+        return s
+
+    def rdi_funds(self, s: dict, p: str) -> dict:
+        s["rows"] = self.rows(s.get("rows"), f"{p}.rows", scalars=True) if s.get("rows") is not None else []
+        s["total"] = self.opt_text(s.get("total"), f"{p}.total")
+        s["note"] = self.bullets(s.get("note"), f"{p}.note")
+        return s
+
+    def rdi_questions(self, s: dict, p: str) -> dict:
+        s["questions"] = self.str_list(s.get("questions"), f"{p}.questions")
+        return s
+
     def risks(self, s: dict, p: str) -> dict:
         cards = []
         for rp, r in self.objs(s.get("rows"), f"{p}.rows"):
@@ -591,6 +652,18 @@ class _Salvager:
                 out[k] = TBC
             else:
                 out[k] = self.text(v[k], f"{path}.{k}")
+        for k in RDI_SECTION_KEYS:
+            present = v.get(k) is not None
+            if self.rdi is False:
+                if k in out:
+                    del out[k]
+                    if present:
+                        self.note(f"{path}.{k}", "not an RDI application; dropped")
+            elif present:
+                out[k] = self.text(v[k], f"{path}.{k}")
+            elif self.rdi:
+                self.note(f"{path}.{k}", "missing; filled")
+                out[k] = TBC
         return out
 
     def snapshot(self, v: Any) -> dict:
@@ -634,7 +707,7 @@ class _Salvager:
         secs = data.get("sections")
         if secs is None and any(k in data for k in SECTION_KEYS):
             self.note("sections", "sections found at the top level; lifted")
-            secs = {k: data[k] for k in SECTION_KEYS if k in data}
+            secs = {k: data[k] for k in (*SECTION_KEYS, *RDI_SECTION_KEYS) if k in data}
         if not isinstance(secs, dict):
             secs = {}
         missing = [k for k in SECTION_KEYS if not isinstance(secs.get(k), dict | list | str)]
@@ -654,6 +727,28 @@ class _Salvager:
             elif isinstance(s, str):
                 self.note(path, "text section; wrapped")
                 s = {"paragraphs": [s]} if k == "what" else {"note": s}
+            else:
+                s = dict(s)
+            out[k] = getattr(self, k)(s, path)
+        for k in RDI_SECTION_KEYS:
+            path = f"sections.{k}"
+            s = secs.get(k)
+            present = isinstance(s, dict | list | str)
+            if self.rdi is False or (not present and self.rdi is None):
+                if k in out:
+                    del out[k]
+                    if present:
+                        self.note(path, "not an RDI application; dropped")
+                continue
+            if not present:
+                self.note(path, "missing; filled with an empty section")
+                s = {}
+            elif isinstance(s, list):
+                self.note(path, f"list taken as {_SECTION_LIST_KEY[k]}")
+                s = {_SECTION_LIST_KEY[k]: s}
+            elif isinstance(s, str):
+                self.note(path, "text section; wrapped")
+                s = {"note": s} if k != "rdi_questions" else {"questions": [s]}
             else:
                 s = dict(s)
             out[k] = getattr(self, k)(s, path)
@@ -691,15 +786,19 @@ class _Salvager:
         return d
 
 
-def salvage(data: dict) -> tuple[dict, list[str]]:
+def salvage(data: dict, rdi: bool | None = None) -> tuple[dict, list[str]]:
     """Make a recognisable memo parse: (fixed copy, notes naming the changed paths).
 
     Hard failures (``MemoValidationError``): not a JSON object, ``name`` missing/empty, or more
     than ``MAX_MISSING_SECTIONS`` of the ten sections entirely missing.
+
+    ``rdi``: True for an RDI application (the four RDI sections are kept, missing ones filled
+    empty), False for any other application (RDI sections dropped), None to keep whichever RDI
+    sections are present (re-validating a stored memo).
     """
     import copy
 
-    s = _Salvager()
+    s = _Salvager(rdi)
     out = s.run(copy.deepcopy(data) if isinstance(data, dict) else data)
     return out, s.notes
 
@@ -714,7 +813,16 @@ def _inline_refs(node: Any, defs: dict) -> Any:
     return node
 
 
-def writer_json_schema() -> dict:
-    """Plain, $ref-free JSON Schema of MemoV2 for structured-output ``response_format``."""
+def writer_json_schema(rdi: bool = False) -> dict:
+    """Plain, $ref-free JSON Schema of MemoV2 for structured-output ``response_format``.
+
+    Without ``rdi`` the RDI section keys are left out, so a non-RDI writer prompt is
+    exactly what it was before the RDI Scheme."""
     s = MemoV2.model_json_schema()
-    return _inline_refs(s, s.get("$defs", {}))
+    out = _inline_refs(s, s.get("$defs", {}))
+    if not rdi:
+        for key in ("sections", "takeaways", "sources"):
+            props = out["properties"][key].get("properties", {})
+            for k in RDI_SECTION_KEYS:
+                props.pop(k, None)
+    return out

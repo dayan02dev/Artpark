@@ -6,12 +6,17 @@ import mimetypes
 from dataclasses import dataclass
 
 from app.services import applications_query as aq
-from app.services.ai_pipeline.serialize import build_app_text
+from app.services.ai_pipeline.serialize import build_app_text, is_rdi
+
+from .rdi import RdiFacts, block_values
 
 log = logging.getLogger(__name__)
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _TEMPLATE_BUCKET = "sip-application-templates"
+_RDI_FIELD = "rdi_project_file"
+# Bucket of a file field when applications_query does not list the field.
+_FIELD_BUCKET = {_RDI_FIELD: "sip-evidence-files"}
 
 # source field -> FileRef.kind
 _FIELD_KIND = {
@@ -20,6 +25,7 @@ _FIELD_KIND = {
     "sip_traction_files": "traction",
     "execution_milestone_files": "milestones",
     "sip_patents_files": "patents",
+    _RDI_FIELD: "rdi_project",  # RDI applications only
 }
 
 
@@ -29,7 +35,7 @@ class FileRef:
     path: str
     filename: str
     mime: str
-    kind: str  # deck, template, traction, milestones, cap_table, patents, cv
+    kind: str  # deck, rdi_project, template, traction, milestones, cap_table, patents, cv
 
 
 @dataclass
@@ -46,12 +52,20 @@ class InputRecord:
 
 _PII_KEYS = {"basic_email", "basic_phone", "basic_name", "basic_full_name"}
 
-# VIP wizard fields the shared serializer does not emit.
+# VIP wizard fields the shared serializer does not emit. The _rdi_* keys are
+# derived (rdi.block_values) from the form and the screener's extraction of the
+# RDI project document; they exist only for RDI applications.
 _EXTRA = [
     ("Failure mode", "execution_failure"),
     ("Demo video", "sip_demo_video_url"),
-    ("DPIIT recognition number", "basic_dpiit_recognition_number"),
     ("Incubator association", "basic_incubator_association"),
+    ("RDI amount asked (AI extraction of the RDI project document)", "_rdi_amount_asked"),
+    ("RDI committed by named investors", "_rdi_committed"),
+    ("RDI uncovered (round size less the RDI ask and named commitments)", "_rdi_uncovered"),
+    ("RDI project status (AI extraction of the RDI project document)", "_rdi_status_findings"),
+    ("RDI use of funds (AI extraction of the RDI project document)", "_rdi_funds_usage"),
+    ("RDI project description (AI extraction of the RDI project document)", "_rdi_project_description"),
+    ("RDI extraction note", "_rdi_extraction_note"),
 ]
 
 
@@ -95,8 +109,9 @@ def _pick(entries, keys):
     return out
 
 
-def build_application_block(app_row: dict, track: str) -> str:
-    app_row = {k: _clean(v) for k, v in app_row.items() if not _missing(v)}
+def build_application_block(app_row: dict, track: str, rdi: RdiFacts | None = None) -> str:
+    """``rdi``: facts of an RDI application (adds the derived RDI lines)."""
+    app_row = {k: _clean(v) for k, v in app_row.items() if not _missing(v) and not k.startswith("_rdi_")}
     row = {k: v for k, v in app_row.items() if not _is_pii_key(k)}
     mates = app_row.get("basic_teammates")
     if mates:
@@ -106,10 +121,13 @@ def build_application_block(app_row: dict, track: str) -> str:
         ]
     if app_row.get("sip_founders"):
         row["sip_founders"] = [
-            _known({"name": f.get("name"), "share": f.get("share", f.get("percent"))})
+            _known({"name": f.get("name"), "share": f.get("share", f.get("percent")),
+                    "type": f.get("type", f.get("role"))})
             for f in app_row["sip_founders"]
             if isinstance(f, dict) and f.get("name")
         ]
+    if rdi is not None:
+        row.update(block_values(rdi))
     text = build_app_text(row, track)
     if text == "No application details provided.":
         text = ""
@@ -139,12 +157,16 @@ def collect_files(client, app_row: dict, track: str) -> list[FileRef]:
     refs: list[FileRef] = []
     seen: set[str] = set()
     buckets = aq.collect_application_file_paths(track, app_row)
+    rdi = is_rdi(app_row, track)
     for field, kind in _FIELD_KIND.items():
+        if field == _RDI_FIELD and not rdi:
+            continue
         value = app_row.get(field)
         for obj in (value if isinstance(value, list) else [value]):
             path = aq._path_of(obj)
-            if path and path in buckets:
-                _add_obj(refs, seen, obj, buckets[path], kind)
+            bucket = (buckets.get(path) or _FIELD_BUCKET.get(field)) if path else None
+            if bucket:
+                _add_obj(refs, seen, obj, bucket, kind)
 
     resume = aq.resolve_resume_file(track, app_row)
     if resume:

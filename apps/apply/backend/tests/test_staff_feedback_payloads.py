@@ -68,7 +68,7 @@ def fake(monkeypatch):
     return sb
 
 
-C1_DECISION_KEYS = {"id", "gate_stage", "decision", "rationale", "decided_by",
+C1_DECISION_KEYS = {"id", "gate_stage", "decision", "rationale", "applicant_feedback", "decided_by",
                     "decided_by_name", "decided_at"}
 
 

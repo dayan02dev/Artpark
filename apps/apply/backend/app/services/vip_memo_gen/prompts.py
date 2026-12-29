@@ -141,6 +141,29 @@ QUESTIONS
   gap or risk above. Never leave the list empty.
 """
 
+RDI_INSTRUCTIONS = """\
+RDI SCHEME (this startup also applies for the RDI Scheme; fill four more sections, and give each
+a takeaway and sources entry under its key: rdi_ask, rdi_project, rdi_funds, rdi_questions)
+The <application> block carries the RDI answers (named investors, total round size, valuation)
+and lines marked "AI extraction of the RDI project document"; the RDI project document itself is
+in <documents> when it could be read.
+11. rdi_ask — the round split. rows, total and uncovered are filled in by the system from the
+    form and the extraction: leave rows [] and total/uncovered "". note: 1–3 neutral bullets on the
+    split (e.g. how much of the round is still uncovered, instruments used). Never compute or
+    restate an amount that is not in the <application> block.
+12. rdi_project — findings: where the project stands today per the RDI project document (results,
+    prototypes, tests); target: what the project will build and the milestone it targets;
+    amount_asked: leave "" (filled by the system); note: anything the document leaves unclear.
+13. rdi_funds — rows [category, key items, % share, amount] for the use of the RDI funds as the
+    RDI project document states it; copy amounts exactly, never compute or convert one; total;
+    note. If the document gives no split, leave rows [] and say so in note.
+14. rdi_questions — questions: further founder questions for anything about the RDI project or
+    round that is missing or unclear in the materials. These questions are already added by the
+    system; do not repeat them:
+{baseline}
+    Never state an unverified fact as true; turn it into a question instead.
+"""
+
 RESEARCH_PROMPT = """\
 You are a market research analyst. Company: {name}. What it does: {one_liner}. Sector: {sector}.
 Target segments: {segments}. Geography: {geography}.
@@ -180,18 +203,28 @@ def _attr(name: str) -> str:
 
 
 def render_writer_messages(
-    application_block: str, documents: list[tuple[str, str]], research_json: str
+    application_block: str, documents: list[tuple[str, str]], research_json: str,
+    rdi_questions: list[str] | None = None,
 ) -> list[dict]:
+    """``rdi_questions``: the system's baseline RDI founder questions; given only for an RDI
+    application, which adds the RDI instructions and sections. Otherwise the prompt is the
+    plain VIP prompt."""
     docs = "".join(
         f'<document name="{_attr(n)}">\n{_esc(t)}\n</document>\n' for n, t in documents
     )
+    rdi = rdi_questions is not None
+    extra = ""
+    if rdi:
+        baseline = "\n".join(f"    - {_esc(q)}" for q in rdi_questions) or "    (none)"
+        extra = RDI_INSTRUCTIONS.format(baseline=baseline) + "\n"
     user = (
         f"<application>\n{_esc(application_block)}\n</application>\n"
         f"<documents>\n{docs}</documents>\n"
         f"<research>\n{_esc(research_json)}\n</research>\n\n"
         f"{WRITER_INSTRUCTIONS}\n"
+        f"{extra}"
         "The JSON must validate against this JSON Schema.\n"
-        f"<schema>{json.dumps(writer_json_schema(), separators=(',', ':'))}</schema>\n"
+        f"<schema>{json.dumps(writer_json_schema(rdi), separators=(',', ':'))}</schema>\n"
     )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},

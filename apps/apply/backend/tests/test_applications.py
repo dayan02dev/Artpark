@@ -11,8 +11,10 @@ Covers:
 
 All Supabase calls mocked via module-level DB helpers
 (`_fetch_application`, `_create_draft`, `_update_application`, `_audit`,
-`_send_submission_email`) — this lets tests target behaviour without a
-real network round-trip.
+`_send_submission_email`, `_resume_upload_exists`, `_stamp_submission`) and
+the re-apply gate's loaders — this lets tests target behaviour without a
+real network round-trip. The 2027 rules themselves are covered in
+tests/test_applications_2027.py.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import pytest
 from app.deps import get_current_user
 from app.main import app as fastapi_app
 from app.routers import applications as apps_mod
+from app.services import cohorts
 
 TEST_USER_ID = "00000000-0000-0000-0000-0000000000aa"
 TEST_USER_EMAIL = "applicant@example.com"
@@ -126,8 +129,13 @@ def db(monkeypatch):
             self.rows: dict[str, dict] = {}
             self.audit_events: list[dict] = []
             self.emails_sent: list[tuple] = []
+            self.stamped: list[tuple] = []
 
     state = _DB()
+
+    def fake_stamp(application_id: str, year: int) -> int:
+        state.stamped.append((application_id, year))
+        return 27340
 
     def fake_fetch(user_id: str):
         row = state.rows.get(user_id)
@@ -166,6 +174,10 @@ def db(monkeypatch):
     monkeypatch.setattr(apps_mod, "_update_application", fake_update)
     monkeypatch.setattr(apps_mod, "_audit", fake_audit)
     monkeypatch.setattr(apps_mod, "_send_submission_email", fake_email)
+    monkeypatch.setattr(apps_mod, "_resume_upload_exists", lambda uid, rid: True)
+    monkeypatch.setattr(apps_mod, "_stamp_submission", fake_stamp)
+    monkeypatch.setattr(apps_mod.reapply, "load_history", lambda uid: [])
+    monkeypatch.setattr(apps_mod.reapply, "load_overrides", lambda uid: [])
 
     return state
 
@@ -263,18 +275,17 @@ def test_patch_after_submit_returns_409(client, db):
 
 # ─── SUBMIT ────────────────────────────────────────────────────────
 
-def test_submit_with_gaps_succeeds(client, db):
-    """Soft-validation policy: applicants can submit at any completion %.
-    Backend logs missing fields for analytics but does NOT 422 the
-    request — empty fields surface as 'not provided' to the reviewer."""
+def test_submit_with_gaps_returns_422(client, db):
+    """2027 rules: a gap blocks the submit with the per-field map and the
+    draft stays a draft (no stamp, no status flip)."""
     db.rows[TEST_USER_ID] = _fresh_draft_row()
     res = client.post("/applications/me/submit")
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert body["ok"] is True
-    # Status flipped even though the row is mostly empty.
-    assert db.rows[TEST_USER_ID]["status"] == "submitted"
-    assert db.rows[TEST_USER_ID]["submitted_at"] is not None
+    assert res.status_code == 422, res.text
+    detail = res.json()["detail"]
+    assert detail["code"] == "incomplete"
+    assert "problem_describe" in detail["fields"]
+    assert db.rows[TEST_USER_ID]["status"] == "draft"
+    assert db.stamped == []
 
 
 def _build_submittable_row() -> dict:
@@ -298,8 +309,9 @@ def _build_submittable_row() -> dict:
         "basic_org": "IISc Bangalore",
         "basic_degree": "PhD",
         "basic_incubators": "None",
+        "basic_incubator_association": "No",
         "basic_hear_about": "IISc faculty or staff",
-        "problem_defined": "Yes, clearly defined",
+        "problem_defined": "Yes",
         "problem_describe": long_text,
         "problem_importance": long_text,
         "solution_stage": "Prototype built",
@@ -312,6 +324,7 @@ def _build_submittable_row() -> dict:
         "solution_customers": long_text,
         "execution_will_break": long_text,
         "execution_milestone": long_text,
+        "execution_infrastructure": long_text,
         "execution_budget": long_text,
         "execution_failure": long_text,
         "evidence_deck": {"name": "deck.pdf", "size": 1024, "type": "application/pdf"},
@@ -330,6 +343,8 @@ def test_submit_full_success(client, db):
     body = res.json()
     assert body["ok"] is True
     assert body["application_id"] == db.rows[TEST_USER_ID]["id"]
+    assert (body["display_id"], body["cohort_year"]) == ("TIR-27340", 2027)
+    assert db.stamped == [(body["application_id"], 2027)]
     # Status flipped
     assert db.rows[TEST_USER_ID]["status"] == "submitted"
     assert db.rows[TEST_USER_ID]["submitted_at"] is not None
@@ -355,17 +370,19 @@ def test_completion_reports_missing(client, db):
     assert body["current_section"] == "basic"
 
 
-# ─── TIR INTAKE CLOSE (TIR_SUBMISSIONS_CLOSED) ─────────────────────
+# ─── TIR INTAKE CLOSE (cohorts.intake_open) ────────────────────────
 #
-# When the flag is on, NO new TIR application may be started or submitted.
-# Existing rows are untouched: applicants who already have a draft/submission
-# keep full read + edit access. SIP/VIP lives in a separate router and is not
-# exercised here.
+# While the open cohort doesn't take TIR, NO new TIR application may be started
+# or submitted. Existing rows are untouched: applicants who already have a
+# draft/submission keep read + edit access. SIP/VIP lives in a separate router
+# and is not exercised here.
 
 @pytest.fixture
 def tir_closed(monkeypatch):
-    """Turn the TIR intake-close flag on for the duration of a test."""
-    monkeypatch.setattr(apps_mod.settings, "tir_submissions_closed", True)
+    """The open cohort takes VIP only for the duration of a test."""
+    monkeypatch.setattr(cohorts, "list_cohorts", lambda: [
+        cohorts.Cohort(year=2027, state="open", tir_open=False, sip_open=True, next_opens_on=None),
+    ])
     yield
 
 
@@ -419,9 +436,9 @@ def test_closed_completion_no_row_blocked(client, db, tir_closed):
     assert TEST_USER_ID not in db.rows
 
 
-def test_open_flag_default_creates_draft(client, db):
-    """Regression: with the flag off (default) the normal flow is unchanged."""
-    assert apps_mod.settings.tir_submissions_closed is False
+def test_open_intake_creates_draft(client, db):
+    """Regression: with TIR intake open the normal flow is unchanged."""
+    assert cohorts.intake_open("tir") is True
     res = client.get("/applications/me")
     assert res.status_code == 200
     assert TEST_USER_ID in db.rows

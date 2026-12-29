@@ -1,4 +1,5 @@
-"""AI scoring + summary pipeline (Gemini Flash via OpenRouter).
+"""AI scoring + summary pipeline (Gemini Flash via OpenRouter), plus the RDI
+project-document extraction for RDI applications.
 
 Single source of AI score + executive summary for TIR and VIP applications.
 Used by both the SQS worker (workers/ai_screener/handler.py) and the one-off

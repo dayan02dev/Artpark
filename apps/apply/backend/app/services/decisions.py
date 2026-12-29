@@ -45,6 +45,13 @@ def _insert_decision_row(sb, row: dict) -> dict:
     return data[0] if data and isinstance(data[0], dict) else row
 
 
+def _with_feedback(row: dict, applicant_feedback: str | None) -> dict:
+    """Add the applicant-facing feedback to a decision row when the admin wrote
+    some (blank → not stored)."""
+    text = (applicant_feedback or "").strip()
+    return {**row, "applicant_feedback": text} if text else row
+
+
 def _discard_decision_row(sb, inserted: dict) -> None:
     """Best-effort compensation: remove the decision row we just wrote when the
     status move that was meant to accompany it did not happen, so the latest
@@ -63,13 +70,16 @@ def _discard_decision_row(sb, inserted: dict) -> None:
                     extra={"application_id": inserted.get("application_id")}, exc_info=True)
 
 
-def record_decision(*, track, application_id, decision, rationale, decided_by, decided_by_role: str | None = None) -> dict:
+def record_decision(*, track, application_id, decision, rationale, decided_by,
+                    decided_by_role: str | None = None,
+                    applicant_feedback: str | None = None) -> dict:
     """Gate-1 decision: pre-validate, write admin_decisions row, then move status.
 
     The decision row is written before the status moves so any failure prior
     to the status change is cleanly retryable, and an illegal/missing app
     never writes a decision row. See module docstring for the full ordering
-    rationale.
+    rationale. ``applicant_feedback`` (optional, blank = none) is stored on the
+    decision row for the applicant's own application view.
     """
     sb = get_admin_client()
     table = f"{track}_applications"
@@ -93,12 +103,12 @@ def record_decision(*, track, application_id, decision, rationale, decided_by, d
         return record_gate2_decision(
             track=track, application_id=application_id, decision=decision,
             rationale=rationale, decided_by=decided_by,
-            decided_by_role=decided_by_role,
+            decided_by_role=decided_by_role, applicant_feedback=applicant_feedback,
         )
 
     # 2. Write the decision row. If this raises, the status has NOT moved yet,
     #    so let it propagate — the whole request is retryable.
-    inserted = _insert_decision_row(sb, {
+    inserted = _insert_decision_row(sb, _with_feedback({
         "application_id": application_id,
         "application_track": track,
         "gate_stage": "gate1",
@@ -106,7 +116,7 @@ def record_decision(*, track, application_id, decision, rationale, decided_by, d
         "rationale": rationale,
         "decided_by": decided_by,
         "decided_at": datetime.now(UTC).isoformat(),
-    })
+    }, applicant_feedback))
 
     # 3. Move the status + log (re-validates defensively — fine). If the move
     #    fails (concurrent change, transient error) drop the row we just wrote
@@ -171,7 +181,8 @@ _GATE2_REJECTABLE_FROM = frozenset({"jury_review", "offered", "waitlisted", "on_
 
 
 def record_gate2_decision(
-    *, track, application_id, decision, rationale, decided_by, decided_by_role: str | None = None
+    *, track, application_id, decision, rationale, decided_by, decided_by_role: str | None = None,
+    applicant_feedback: str | None = None,
 ) -> dict:
     """Gate-2 decision: offered | waitlisted | on_hold | rejected.
 
@@ -243,7 +254,7 @@ def record_gate2_decision(
     state_machine.assert_legal_transition(from_status, decision)
 
     # Write the gate-2 decision row.
-    inserted = _insert_decision_row(sb, {
+    inserted = _insert_decision_row(sb, _with_feedback({
         "application_id": application_id,
         "application_track": track,
         "gate_stage": "gate2",
@@ -251,7 +262,7 @@ def record_gate2_decision(
         "rationale": rationale,
         "decided_by": decided_by,
         "decided_at": datetime.now(UTC).isoformat(),
-    })
+    }, applicant_feedback))
 
     # Move status; on failure drop the row so no orphan decision is left.
     try:

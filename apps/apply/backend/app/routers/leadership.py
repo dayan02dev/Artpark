@@ -27,7 +27,17 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from ..rbac import require_capability
-from ..services import admin_query, applications_query, industry_categories, stats, vip_memo, vip_memo_export, vip_memo_v2
+from ..services import (
+    admin_query,
+    applications_query,
+    cohort_stats,
+    cohorts,
+    industry_categories,
+    stats,
+    vip_memo,
+    vip_memo_export,
+    vip_memo_v2,
+)
 from ..services.founder_check.render import merge_sections as _merge_founder_sections
 from ..supabase_client import get_admin_client
 
@@ -37,27 +47,47 @@ router = APIRouter(prefix="/leadership", tags=["leadership"])
 
 
 @router.get(
+    "/cohort-years",
+    dependencies=[Depends(require_capability("view_stats"))],
+)
+async def get_cohort_years() -> dict:
+    """Year picker: every cohort year with its state and non-draft app counts."""
+    return cohort_stats.cohort_years()
+
+
+@router.get(
     "/stats",
     dependencies=[Depends(require_capability("view_stats"))],
 )
-async def get_stats() -> dict:
-    """Bundled leadership-dashboard stats.
+async def get_stats(year: int | None = Query(default=None)) -> dict:
+    """Bundled leadership-dashboard stats for one cohort year (default: the
+    open cohort, else the latest; every year when the year filter is off)."""
+    return build_stats(cohorts.resolve_year(year))[0]
+
+
+def build_stats(year: int | None) -> tuple[dict, set[tuple[str, str]]]:
+    """The leadership stats payload for cohort ``year`` (None = every year) and
+    the (native track, id) keys of the non-draft apps it counts.
 
     One projection of every application row (id/status/moved_to_track) feeds
     the status counts, totals, funnel and the gate-aware `pipeline_breakdown`,
     so every number on the dashboard is derived from the same set and sums to
     the same non-draft total. Status counts are RAW (no decision overlay) and
-    bucketed by EFFECTIVE track.
+    bucketed by EFFECTIVE track; ``rdi`` is the RDI subset of sip (never added
+    to a total).
     """
-    apps = stats.fetch_app_status_rows()
+    apps = stats.fetch_app_status_rows(year)
     non_draft = [a for a in apps if a.get("status") and a.get("status") != "draft"]
 
     # ─── Status counts (per status × effective track) ─────────────────
     per_status_per_track: dict[str, dict[str, int]] = {}
+    per_status_rdi: dict[str, int] = {}
     for a in non_draft:
         eff = a.get("moved_to_track") or a["track"]
         bucket = per_status_per_track.setdefault(a["status"], {})
         bucket[eff] = bucket.get(eff, 0) + 1
+        if stats.is_rdi(a):
+            per_status_rdi[a["status"]] = per_status_rdi.get(a["status"], 0) + 1
     per_status_total = {s: sum(v.values()) for s, v in per_status_per_track.items()}
 
     status_counts = [
@@ -69,7 +99,8 @@ async def get_stats() -> dict:
     status_counts_by_track = [
         {"id": status_id, "label": label,
          **{track: per_status_per_track.get(status_id, {}).get(track, 0)
-            for track in stats.TRACKS}}
+            for track in stats.TRACKS},
+         "rdi": per_status_rdi.get(status_id, 0)}
         for status_id, label in stats.PHASE_1_STATUSES
     ]
 
@@ -83,6 +114,7 @@ async def get_stats() -> dict:
     profiles_signed_up = stats.count_profiles()
     tir_count = pipeline["by_track"]["tir"]["total"]
     sip_count = pipeline["by_track"]["sip"]["total"]
+    rdi_count = pipeline["by_track"]["rdi"]["total"]
     apps_submitted = pipeline["total"]
     drafted = len(apps) - len(non_draft)
     # Distinct applicants who started anything (draft or submitted) — the
@@ -92,17 +124,17 @@ async def get_stats() -> dict:
 
     # AI mean — one projection query, one Python mean. Returns None if no
     # screening rows exist yet so the frontend can render "–" instead of 0.
-    scores = stats.fetch_ai_score_overalls({(a["track"], a["id"]) for a in non_draft})
+    keys = {(a["track"], a["id"]) for a in non_draft}
+    scores = stats.fetch_ai_score_overalls(keys)
     avg_ai_score: float | None = (sum(scores) / len(scores)) if scores else None
-    ai_components = stats.fetch_ai_component_stats(
-        {(a["track"], a["id"]) for a in non_draft}
-    )
+    ai_components = stats.fetch_ai_component_stats(keys)
 
     totals = {
         "profiles_signed_up":   profiles_signed_up,
         "apps_submitted":       apps_submitted,
         "tir_count":            tir_count,
         "sip_count":            sip_count,
+        "rdi_count":            rdi_count,
         "advanced_past_review": pipeline["gate1_selected"],
         "onboarded":            stages["onboarded"],
         "avg_ai_score":         avg_ai_score,
@@ -127,7 +159,10 @@ async def get_stats() -> dict:
     # LLM-classified ai_screening.industry_category_id) instead of running
     # the keyword classifier here.
     return {
+        "cohort_year":       year,
         "totals":            totals,
+        # Non-draft apps by effective track; rdi is the RDI subset of sip.
+        "by_track":          {"tir": tir_count, "sip": sip_count, "rdi": rdi_count},
         "funnel":            funnel,
         "status_counts":     status_counts,
         "status_counts_by_track": status_counts_by_track,
@@ -137,7 +172,7 @@ async def get_stats() -> dict:
         # complete set, not a capped page of the applications list.
         "ai_score_overalls": scores,
         **ai_components,
-    }
+    }, keys
 
 
 # ─── Applications list (Task 18) ────────────────────────────────────────
@@ -209,7 +244,8 @@ def _lower(v: Any) -> str | None:
     dependencies=[Depends(require_capability("view_all_apps"))],
 )
 async def list_applications(
-    track: str | None = Query(default=None, pattern="^(tir|sip)$"),
+    track: str | None = Query(default=None, pattern=applications_query.TRACK_FILTER_PATTERN),
+    year: int | None = Query(default=None),
     status_: str | None = Query(default=None, alias="status"),
     industry: str | None = Query(default=None),
     ai_score_min: float | None = Query(default=None),
@@ -228,7 +264,9 @@ async def list_applications(
     """Cross-track paginated list with filters (spec §5.2).
 
     Filter strategy:
-      - status / track / search → pushed to PostgREST per-track
+      - year → one cohort year (default: open cohort, else the latest)
+      - status / track / search → pushed to PostgREST per-track; track=rdi is
+        the RDI subset of (effective) sip
       - status may also be a pipeline-stage key (reviewed, gate1_rejected,
         final_rejected, final_pending, final_selected) — same rules as
         /leadership/stats pipeline_breakdown
@@ -254,17 +292,9 @@ async def list_applications(
         db_status = None
     else:
         db_status = _STAGE_FILTERS.get(status_, status_)
-    tracks_to_query = [track] if track else list(stats.TRACKS)
-    rows: list[dict[str, Any]] = []
-    for t in tracks_to_query:
-        rows.extend(
-            applications_query.fetch_apps_for_track(
-                t,
-                status=db_status,
-                search=search,
-                limit=applications_query.FETCH_CAP,
-            )
-        )
+    rows = applications_query.fetch_apps(
+        track, status=db_status, search=search, year=cohorts.resolve_year(year),
+    )
 
     if seq_track:
         rows = [r for r in rows if r["track"] == seq_track]
@@ -429,6 +459,8 @@ async def list_applications(
             "track":            eff,
             "native_track":     track,
             "moved_to_track":   r.get("moved_to_track"),
+            "is_rdi":           stats.is_rdi(r),
+            "cohort_year":      r.get("cohort_year"),
             "status":           _status(r),
             # Gate-aware stage (same rules as /stats pipeline_breakdown) and
             # the latest decision per gate.
@@ -590,6 +622,7 @@ async def get_application_detail(application_id: str) -> dict[str, Any]:
         # Full decision history with rationale (keyed by NATIVE track).
         "admin_decisions":      applications_query.fetch_admin_decisions_for(
                                     application_id, track),
+        **applications_query.detail_cohort_fields(track, app_row, ai_screening),
     }
 
 @router.post(
@@ -775,7 +808,8 @@ async def get_application_file_signed_url(
     dependencies=[Depends(require_capability("view_stats"))],
 )
 async def get_industry_categories(
-    track: str | None = Query(default=None, pattern="^(tir|sip)$"),
+    track: str | None = Query(default=None, pattern=applications_query.TRACK_FILTER_PATTERN),
+    year: int | None = Query(default=None),
 ) -> dict[str, Any]:
     """Filter-pill + dashboard-tab data source for industry classification.
 
@@ -794,10 +828,7 @@ async def get_industry_categories(
     ai_screening rows (orphan / draft apps) never inflate a count (LF-8).
     """
     out = industry_categories.categories_with_counts()
-    rows: list[dict[str, Any]] = []
-    for t in ([track] if track else list(stats.TRACKS)):
-        rows.extend(applications_query.fetch_apps_for_track(
-            t, limit=applications_query.FETCH_CAP))
+    rows = applications_query.fetch_apps(track, year=cohorts.resolve_year(year))
     inds = applications_query.fetch_industry_for_pairs(
         [(r["track"], r["id"]) for r in rows])
     counts: dict[str, int] = {}

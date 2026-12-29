@@ -38,12 +38,13 @@ def _problem_one_liner(answers: dict | None) -> str:
     return text
 
 
-def fetch_inbox(reviewer_user_id: str) -> list[dict]:
+def fetch_inbox(reviewer_user_id: str, year: int | None = None) -> list[dict]:
     """Return the reviewer's active, non-locked assignments with the thin
     application summary the inbox UI needs.
 
     Filters applied:
       - reviewer_user_id == caller
+      - the app's cohort_year == ``year`` (None = every year)
       - declined_at IS NULL
       - reassigned_to IS NULL
       - my_review either does not exist OR its locked_at > now() (the
@@ -100,6 +101,8 @@ def fetch_inbox(reviewer_user_id: str) -> list[dict]:
         if app_row is None:
             continue
         if app_row.get("status") == "rejected":
+            continue
+        if year is not None and app_row.get("cohort_year") != year:
             continue
 
         # my_review lookup
@@ -167,6 +170,8 @@ def fetch_inbox(reviewer_user_id: str) -> list[dict]:
             "assignment_id": assignment["id"],
             "application_id": assignment["application_id"],
             "application_track": track,
+            "is_rdi": stats.is_rdi(app_row, track),
+            "cohort_year": app_row.get("cohort_year"),
             "app_identifier": _compose_app_identifier(
                 track, assignment["application_id"], app_row.get("submitted_at"),
             ),
@@ -553,22 +558,27 @@ def _chunks(ids: list[str]):
 
 
 # Only what the History screen renders — app rows carry every long-text answer.
-_HISTORY_APP_COLS = "id,status,moved_to_track,basic_org,basic_full_name,display_seq,submitted_at"
+_HISTORY_APP_COLS = ("id,status,moved_to_track,basic_org,basic_full_name,display_seq,"
+                     "submitted_at,cohort_year")
+# rdi_apply exists only on sip_applications.
+_HISTORY_APP_COLS_BY_TRACK = {"tir": _HISTORY_APP_COLS, "sip": _HISTORY_APP_COLS + ",rdi_apply"}
 _HISTORY_AI_COLS = "application_id,application_track,project_name,score_overall"
 
 
 def _fetch_apps_by_key(sb, ids_by_track: dict[str, list[str]], log_ctx: str,
-                       columns: str = "*") -> dict:
-    """{(id, track): app_row} — chunked bulk reads per *_applications table."""
+                       columns: str | dict[str, str] = "*") -> dict:
+    """{(id, track): app_row} — chunked bulk reads per *_applications table.
+    ``columns`` is one projection, or one per track."""
     apps_by_key: dict[tuple[str, str], dict] = {}
     for track, ids in ids_by_track.items():
         if not ids:
             continue
         table = "tir_applications" if track == "tir" else "sip_applications"
+        cols = columns[track] if isinstance(columns, dict) else columns
         app_rows: list[dict] = []
         try:
             for chunk in _chunks(ids):
-                app_rows += (sb.table(table).select(columns).in_("id", chunk)
+                app_rows += (sb.table(table).select(cols).in_("id", chunk)
                              .execute().data) or []
         except Exception as exc:
             # Fail loudly: swallowing this silently dropped every row of the
@@ -583,9 +593,10 @@ def _fetch_apps_by_key(sb, ids_by_track: dict[str, list[str]], log_ctx: str,
     return apps_by_key
 
 
-def fetch_queue(reviewer_user_id: str) -> list[dict]:
+def fetch_queue(reviewer_user_id: str, year: int | None = None) -> list[dict]:
     """Spec §4.2 — one canonical record per active assignment. SUBMITTED reviews
-    stay in the queue (status chip); AI scores included pre-submit.
+    stay in the queue (status chip); AI scores included pre-submit. ``year``
+    keeps only apps of that cohort year (None = every year).
 
     Contract C4: the reviewer's SUBMITTED reviews with no live assignment
     (deleted by any unassign path, or declined/reassigned) are returned with
@@ -685,6 +696,8 @@ def fetch_queue(reviewer_user_id: str) -> list[dict]:
         app_row = apps_by_key.get((app_id, track))
         if not app_row:
             continue
+        if year is not None and app_row.get("cohort_year") != year:
+            continue
         my_review = rv_by_key.get((app_id, track))
         submitted = bool(my_review and my_review.get("submitted_at"))
         closed = app_row.get("status") in DECIDED_STATUSES
@@ -709,6 +722,8 @@ def fetch_queue(reviewer_user_id: str) -> list[dict]:
             "applicationId": _display_id(track, app_row),
             "track":         track,
             "movedToTrack":  app_row.get("moved_to_track"),
+            "is_rdi":        stats.is_rdi(app_row, track),
+            "cohort_year":   app_row.get("cohort_year"),
             "name":          (ai_row or {}).get("project_name")
                              or app_row.get("basic_org")
                              or app_row.get("basic_full_name") or "—",
@@ -817,8 +832,9 @@ def _admin_decision(app_status: str | None, gate2_row: dict | None,
     return "pending"
 
 
-def fetch_history(reviewer_user_id: str) -> dict:
-    """Spec §4.5 — every SUBMITTED review by this reviewer, newest first.
+def fetch_history(reviewer_user_id: str, year: int | None = None) -> dict:
+    """Spec §4.5 — every SUBMITTED review by this reviewer, newest first;
+    ``year`` keeps only apps of that cohort year (None = every year).
 
     Each row carries ``adminDecision`` (contract C5 bucket, see
     _admin_decision), ``canEdit`` (live assignment AND app not decided), the
@@ -859,7 +875,15 @@ def fetch_history(reviewer_user_id: str) -> dict:
             all_ids.append(aid)
 
         apps_by_key = _fetch_apps_by_key(sb, ids_by_track, "history",
-                                         columns=_HISTORY_APP_COLS)
+                                         columns=_HISTORY_APP_COLS_BY_TRACK)
+        if year is not None:
+            submitted = [r for r in submitted
+                         if (apps_by_key.get((r.get("application_id"), r.get("application_track")))
+                             or {}).get("cohort_year") == year]
+            ids_by_track = {t: [i for i in ids if (i, t) in apps_by_key
+                                and apps_by_key[(i, t)].get("cohort_year") == year]
+                            for t, ids in ids_by_track.items()}
+            all_ids = [i for ids in ids_by_track.values() for i in ids]
         gate2_by_key, docs_by_key = _fetch_gate_context(sb, ids_by_track)
 
         # Live assignments → canEdit (a reviewer may edit only while still
@@ -912,6 +936,8 @@ def fetch_history(reviewer_user_id: str) -> dict:
                 # Display uses the EFFECTIVE track (movedToTrack or track);
                 # `track` stays native for the eval route.
                 "movedToTrack":  app_row.get("moved_to_track"),
+                "is_rdi":        stats.is_rdi(app_row, track),
+                "cohort_year":   app_row.get("cohort_year"),
                 "name":          (ai_row or {}).get("project_name")
                                  or app_row.get("basic_org")
                                  or app_row.get("basic_full_name") or "—",
@@ -941,6 +967,24 @@ def fetch_history(reviewer_user_id: str) -> dict:
         log.exception("history: assembly failed",
                       extra={"reviewer": reviewer_user_id, "err": str(exc)})
         return {**empty, "degraded": True}
+
+
+def reviewer_app_keys(reviewer_user_id: str) -> set[tuple[str, str]]:
+    """(native track, id) of every app the reviewer works on or worked on: live
+    assignments plus their submitted reviews (staff-excluded apps left out).
+    The basis of the reviewer's cohort-year counts."""
+    sb = get_admin_client()
+    assignments = _fetch_all(lambda: sb.table("reviewer_assignments").select("*")
+                             .eq("reviewer_user_id", reviewer_user_id))
+    reviews = _fetch_all(lambda: sb.table("reviews").select("*")
+                         .eq("reviewer_user_id", reviewer_user_id))
+    keys = {(a.get("application_track"), a.get("application_id"))
+            for a in staff_exclusions.visible(assignments, key="application_id")
+            if a.get("reviewer_user_id") == reviewer_user_id and _is_active_assignment(a)}
+    keys |= {(r.get("application_track"), r.get("application_id"))
+             for r in staff_exclusions.visible(reviews, key="application_id")
+             if r.get("reviewer_user_id") == reviewer_user_id and r.get("submitted_at")}
+    return keys
 
 
 def fetch_my_review_for_application(

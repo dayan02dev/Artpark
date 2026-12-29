@@ -35,6 +35,8 @@ from ..rbac import require_capability
 from ..services import (
     admin_query,
     applications_query,
+    cohort_stats,
+    cohorts,
     decisions,
     roster_removal,
     track_move,
@@ -106,11 +108,21 @@ def _batch_name(sb, batch_id: str) -> str | None:
 
 
 @router.get(
+    "/cohort-years",
+    dependencies=[Depends(require_capability("view_all_apps"))],
+)
+async def get_cohort_years() -> dict[str, Any]:
+    """Year picker: every cohort year with its state and non-draft app counts."""
+    return cohort_stats.cohort_years()
+
+
+@router.get(
     "/applications",
     dependencies=[Depends(require_capability("view_all_apps"))],
 )
 async def list_pipeline(
     track: str | None = None,
+    year: int | None = None,
     status: str | None = None,
     exclude_status: str | None = None,
     industry: str | None = None,
@@ -127,9 +139,12 @@ async def list_pipeline(
     ``recommended_for=<juror_user_id>`` narrows the list to that juror's
     precomputed jury recommendations, attaches a ``recommendation`` block per
     row, and sorts by fit score. Omit it for the normal newest-first pipeline.
+    ``year`` = cohort year (default: open cohort, else the latest); ``track=rdi``
+    = VIP apps that applied to the RDI Scheme.
     """
     return admin_query.fetch_pipeline({
         "track":            track,
+        "year":             cohorts.resolve_year(year),
         "status":           status,
         "exclude_status":    exclude_status,
         "industry":         industry,
@@ -279,6 +294,9 @@ class DecisionBody(BaseModel):
     decision: Literal["shortlisted", "on_hold", "rejected", "waitlisted", "jury_review", "offered"]
     rationale: str | None = None
     gate_stage: Literal["gate1", "gate2"] = "gate1"
+    # Feedback the admin chooses to share with the applicant (shown on their
+    # application view); stored on the admin_decisions row.
+    applicant_feedback: Annotated[str, StringConstraints(max_length=4000)] | None = None
 
 
 @router.post(
@@ -314,6 +332,7 @@ async def decide(
             decision=body.decision, rationale=body.rationale,
             decided_by=user["user_id"],
             decided_by_role=actor_role_of(user),
+            applicant_feedback=body.applicant_feedback,
         )
     if body.decision in ("rejected", "waitlisted", "on_hold") and not (body.rationale or "").strip():
         raise HTTPException(
@@ -328,6 +347,7 @@ async def decide(
         decision=body.decision, rationale=body.rationale,
         decided_by=user["user_id"],
         decided_by_role=actor_role_of(user),
+        applicant_feedback=body.applicant_feedback,
     )
 
 
@@ -439,6 +459,8 @@ class BatchCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: _BatchName
     phase: str | None = None
+    # Cohort year the batch belongs to (default: the current default year).
+    cohort_year: int | None = Field(default=None, ge=2020, le=2100)
 
 
 class BatchRename(BaseModel):
@@ -453,11 +475,14 @@ class BatchRename(BaseModel):
         return self
 
 
-def _batch_name_taken(sb, name: str, *, exclude_id: str | None = None) -> bool:
+def _batch_name_taken(sb, name: str, year: int | None, *,
+                      exclude_id: str | None = None) -> bool:
+    """Batch names are unique (case-insensitively) within one cohort year."""
     want = name.strip().casefold()
-    rows = sb.table("batches").select("id,name").execute().data or []
+    rows = sb.table("batches").select("id,name,cohort_year").execute().data or []
     return any(
         (r.get("name") or "").strip().casefold() == want and r.get("id") != exclude_id
+        and r.get("cohort_year") == year
         for r in rows
     )
 
@@ -474,11 +499,14 @@ class BatchAssign(BaseModel):
 
 
 @router.get("/batches", dependencies=[Depends(require_capability("manage_batches"))])
-async def list_batches() -> dict:
-    """List all batches."""
+async def list_batches(year: int | None = None) -> dict:
+    """Batches of one cohort year (default: open cohort, else the latest)."""
     sb = get_admin_client()
-    data = sb.table("batches").select("*").execute().data or []
-    return {"batches": data}
+    q = sb.table("batches").select("*")
+    year = cohorts.resolve_year(year)
+    if year is not None:
+        q = q.eq("cohort_year", year)
+    return {"batches": q.execute().data or []}
 
 
 @router.post("/batches", dependencies=[Depends(require_capability("manage_batches"))])
@@ -486,13 +514,15 @@ async def create_batch(body: BatchCreate, user: dict = Depends(get_current_user)
     """Create a new batch."""
     sb = get_admin_client()
     _check_batch_name_reserved(body.name)
-    if _batch_name_taken(sb, body.name):
+    year = body.cohort_year or cohorts.default_year()
+    if _batch_name_taken(sb, body.name, year):
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail={"code": "batch_name_exists"},
         )
     row: dict[str, Any] = {
         "name": body.name,
+        "cohort_year": year,
         "created_at": datetime.now(UTC).isoformat(),
         "updated_at": datetime.now(UTC).isoformat(),
     }
@@ -528,7 +558,8 @@ async def rename_batch(
             detail={"code": "no_fields", "message": "Provide at least one field."},
         )
     sb = get_admin_client()
-    existing = sb.table("batches").select("id").eq("id", batch_id).limit(1).execute().data
+    existing = (sb.table("batches").select("id,cohort_year").eq("id", batch_id)
+                .limit(1).execute().data)
     if not existing:
         raise HTTPException(
             status_code=http_status.HTTP_404_NOT_FOUND,
@@ -536,7 +567,8 @@ async def rename_batch(
         )
     if fields.get("name") is not None:
         _check_batch_name_reserved(fields["name"])
-    if fields.get("name") is not None and _batch_name_taken(sb, fields["name"], exclude_id=batch_id):
+    if fields.get("name") is not None and _batch_name_taken(
+            sb, fields["name"], existing[0].get("cohort_year"), exclude_id=batch_id):
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail={"code": "batch_name_exists"},
@@ -975,24 +1007,26 @@ class ReviewerProfileBody(BaseModel):
 class RebalanceBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     track: Literal["tir", "sip"] | None = None
+    # Cohort year to distribute (default: open cohort, else the latest).
+    year: int | None = None
 
 
 @router.get(
     "/reviewers",
     dependencies=[Depends(require_capability("manage_reviewers_roster"))],
 )
-async def list_reviewers() -> dict[str, Any]:
-    """Reviewer roster with workload + consistency metrics."""
-    return admin_query.fetch_roster()
+async def list_reviewers(year: int | None = None) -> dict[str, Any]:
+    """Reviewer roster with workload + consistency metrics for one cohort year."""
+    return admin_query.fetch_roster(cohorts.resolve_year(year))
 
 
 @router.get(
     "/reviewers/{user_id}/applications",
     dependencies=[Depends(require_capability("manage_reviewers_roster"))],
 )
-async def list_reviewer_applications(user_id: str) -> dict[str, Any]:
+async def list_reviewer_applications(user_id: str, year: int | None = None) -> dict[str, Any]:
     """Applications actively assigned to one reviewer (Manage Applications drawer)."""
-    return admin_query.fetch_reviewer_applications(user_id)
+    return admin_query.fetch_reviewer_applications(user_id, cohorts.resolve_year(year))
 
 
 class _ReviewerAppItem(BaseModel):
@@ -1241,7 +1275,7 @@ async def get_reviewer_calibration() -> dict[str, Any]:
     "/stats",
     dependencies=[Depends(require_capability("view_stats"))],
 )
-async def get_admin_stats() -> dict[str, Any]:
+async def get_admin_stats(year: int | None = None) -> dict[str, Any]:
     """Admin dashboard stats: full leadership stats shape + admin_decisions counts.
 
     Reuses the leadership get_stats route logic for totals/funnel/status_counts/
@@ -1250,24 +1284,28 @@ async def get_admin_stats() -> dict[str, Any]:
 
     `decisions` counts decision ROWS (an app decided at both gates counts
     twice) — the per-app gate split, incl. `rejected_total`, is in
-    `pipeline_breakdown`.
+    `pipeline_breakdown`. With a cohort year, only rows of that year's apps.
     """
-    from .leadership import get_stats as _leadership_get_stats
+    from .leadership import build_stats
 
-    # Call the leadership stats aggregation (same async route fn, no required args).
-    base: dict[str, Any] = await _leadership_get_stats()
+    year = cohorts.resolve_year(year)
+    base, keys = build_stats(year)
 
     # Count admin_decisions by decision value — one paginated fetch, grouped in Python.
     try:
         sb = admin_query.get_admin_client()
         dec_rows = admin_query._fetch_all(
-            lambda: sb.table("admin_decisions").select("decision").order("id"))
+            lambda: sb.table("admin_decisions")
+            .select("decision,application_id,application_track").order("id"))
     except Exception as exc:
         log.warning("admin_stats: admin_decisions fetch failed", extra={"err": str(exc)})
         dec_rows = []
 
     decision_counts: dict[str, int] = {}
     for row in dec_rows:
+        if year is not None and (row.get("application_track"),
+                                 row.get("application_id")) not in keys:
+            continue
         d = row.get("decision")
         if d:
             decision_counts[d] = decision_counts.get(d, 0) + 1
@@ -1293,7 +1331,8 @@ async def rebalance_reviewers(
     if not reviewer_ids:
         return {"assigned": 0, "reviewers": 0}
 
-    apps = admin_query.fetch_unassigned_apps(body.track)
+    year = cohorts.resolve_year(body.year)
+    apps = admin_query.fetch_unassigned_apps(body.track, year)
     if not apps:
         return {"assigned": 0, "reviewers": 0}
 
@@ -1333,7 +1372,7 @@ async def rebalance_reviewers(
         action_type="reviewer_rebalance",
         target_table="reviewer_assignments",
         target_id=None,
-        after={"assigned": created, "reviewers": n_rev, "track": body.track},
+        after={"assigned": created, "reviewers": n_rev, "track": body.track, "year": year},
     )
     return {"assigned": created, "reviewers": n_rev}
 

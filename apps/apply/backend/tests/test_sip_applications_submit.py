@@ -24,12 +24,16 @@ def test_sip_submit_publishes_to_sqs(monkeypatch):
     monkeypatch.setattr(sip_router, "record_rate", lambda *a, **k: None)
     monkeypatch.setattr(sip_router, "_audit", lambda **k: None)
     monkeypatch.setattr(sip_router, "_send_submission_email", lambda **k: None)
-    monkeypatch.setattr(
-        sip_router, "_validate_submission", lambda row: ([], [])
-    )
-    monkeypatch.setattr(sip_router, "_completion_pct", lambda row: (100, []))
+    monkeypatch.setattr(sip_router.submission_rules, "validate", lambda track, row: ({}, {}))
+    monkeypatch.setattr(sip_router, "_resume_upload_exists", lambda uid, rid: True)
+    monkeypatch.setattr(sip_router.reapply, "load_history", lambda uid: [])
+    monkeypatch.setattr(sip_router.reapply, "load_overrides", lambda uid: [])
+    stamped: list[tuple] = []
+    monkeypatch.setattr(sip_router, "_stamp_submission",
+                        lambda aid, year: stamped.append((aid, year)) or 27001)
 
-    draft = {"id": app_id, "status": "draft", "user_id": user_id}
+    draft = {"id": app_id, "status": "draft", "user_id": user_id,
+             "resume_file_id": "00000000-0000-0000-0000-000000000099"}
     monkeypatch.setattr(sip_router, "_fetch_application", lambda uid: draft)
 
     def _fake_update(application_id, patch):
@@ -62,3 +66,5 @@ def test_sip_submit_publishes_to_sqs(monkeypatch):
     assert published == [(app_id, "sip")]
     assert result.application_id == app_id
     assert result.ok is True
+    assert stamped == [(app_id, 2027)]
+    assert (result.display_id, result.cohort_year) == ("SIP-27001", 2027)

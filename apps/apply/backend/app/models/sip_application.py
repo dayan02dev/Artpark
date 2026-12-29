@@ -16,9 +16,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, computed_field
+from pydantic_core import PydanticCustomError
+
+from ..services.stats import compose_display_id
+from ..services.submission_rules import INVESTOR_MODES, MAX_INVESTORS, parse_money
 
 # ─── Upper bounds ────────────────────────────────────────────────────
 _MAX_NAME = 200
@@ -45,10 +49,47 @@ HasTeamValue = Literal[
     "No — going solo for now",
 ]
 
+# New wizard values first; the legacy pair stays valid for stored rows
+# (CHECK constraint in migration 050).
 DpiitRegisteredValue = Literal[
+    "Yes — DPIIT recognised",
+    "Not yet",
     "Yes — we're DPIIT recognised",
     "No — not yet",
 ]
+
+RdiYesNoValue = Literal["Yes", "No"]
+RdiInvestorModeValue = Literal[INVESTOR_MODES]  # type: ignore[valid-type]
+
+_MAX_BIGINT = 9_223_372_036_854_775_807
+
+
+def _money(value: Any) -> Any:
+    """'50,00,000' / '5 00 000' / 500000 -> int; '' -> None. Bad input raises."""
+    try:
+        return parse_money(value)
+    except ValueError as exc:
+        # A custom error keeps exc.errors() JSON-serialisable for the 422 body.
+        raise PydanticCustomError("money", str(exc)) from exc
+
+
+# Rupee amounts: commas/spaces/₹ tolerated, must be a whole number above 0.
+Money = Annotated[
+    Annotated[int, Field(gt=0, le=_MAX_BIGINT)] | None,
+    BeforeValidator(_money),
+]
+
+
+class RdiInvestor(BaseModel):
+    """One line of 'Your current investors'. Draft saves may hold a line the
+    applicant is still filling in; completeness is enforced on submit."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = Field(default=None, max_length=_MAX_ORG)
+    amount_inr: Money = None
+    mode: RdiInvestorModeValue | None = None
+
 
 SipIncorporatedValue = Literal[
     "Yes — Pvt Ltd, registered in India",
@@ -162,11 +203,24 @@ class SipApplicationUpdate(BaseModel):
         default=None, max_length=_MAX_FILES,
     )
 
+    # ── RDI Scheme (migration 050). rdi_project_file is written only by the
+    # signed-upload finalize endpoint, never by PATCH. ──
+    rdi_apply: RdiYesNoValue | None = None
+    rdi_private_capital: RdiYesNoValue | None = None
+    rdi_investors: list[RdiInvestor] | None = Field(default=None, max_length=MAX_INVESTORS)
+    rdi_total_raise: Money = None
+    rdi_valuation: Money = None
+
     # ── Section 07 · Declaration ──
     declaration_truthful: bool | None = None
     declaration_ref_checks: bool | None = None
     declaration_terms: bool | None = None
     declaration_newsletter: bool | None = None
+
+
+RDI_FIELDS: frozenset[str] = frozenset(
+    k for k in SipApplicationUpdate.model_fields if k.startswith("rdi_")
+)
 
 
 # ─── Read model (GET responses) ──────────────────────────────────────
@@ -190,6 +244,32 @@ class SipApplicationRead(SipApplicationUpdate):
     edited_after_submit: bool = False
     last_edited_at: datetime | None = None
 
+    # Cohorts / display IDs (migration 050) and the track-move overlay (036).
+    cohort_year: int | None = None
+    display_seq: int | None = None
+    moved_to_track: str | None = None
+
+    # Stored RDI answers are read back as stored (never re-validated).
+    rdi_investors: list[dict[str, Any]] | None = None
+    rdi_total_raise: int | None = None
+    rdi_valuation: int | None = None
+    rdi_project_file: dict[str, Any] | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def display_id(self) -> str | None:
+        """Human ID (SIP-27001; the UI relabels SIP as VIP) once submitted."""
+        if self.status == "draft" or self.display_seq is None:
+            return None
+        return compose_display_id("sip", self.display_seq)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_rdi(self) -> bool:
+        """RDI = effective track VIP and rdi_apply Yes (a VIP app moved to TIR
+        keeps its answers but is no longer RDI)."""
+        return (self.moved_to_track or "sip") == "sip" and self.rdi_apply == "Yes"
+
 
 # Strip length caps from the SIP read model too (same reason as TIR — a pre-cap
 # over-length essay must not 500 the applicant's own GET /me/submitted). Reuses
@@ -205,6 +285,8 @@ class SipSubmissionResult(BaseModel):
     ok: bool
     application_id: str
     submitted_at: datetime
+    display_id: str
+    cohort_year: int
 
 
 class SipCompletionStatus(BaseModel):

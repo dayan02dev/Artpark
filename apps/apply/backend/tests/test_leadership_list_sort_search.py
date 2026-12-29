@@ -111,7 +111,7 @@ def test_normalize_search(raw, clean):
 def test_list_passes_normalized_search(client, _clear_overrides, monkeypatch):
     seen: list = []
 
-    def _fake(track, *, status=None, search=None, limit=0):
+    def _fake(track, *, status=None, search=None, year=None, limit=0):
         seen.append(search)
         return []
     _patch_all(monkeypatch, _sort_tables())

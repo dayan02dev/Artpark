@@ -443,7 +443,8 @@ def fetch_pipeline(filters: dict[str, Any]) -> dict[str, Any]:
     """Admin pipeline list across both tracks with admin-portal joins.
 
     `filters` keys (all optional):
-        track, status, exclude_status, industry, decision, batch_id, search,
+        track (tir | sip | rdi), year (cohort year; None = every year), status,
+        exclude_status, industry, decision, batch_id, search,
         include_hidden (bool), include_archived (bool)
 
     Hidden and archived apps are excluded by default; pass include_hidden /
@@ -454,16 +455,10 @@ def fetch_pipeline(filters: dict[str, Any]) -> dict[str, Any]:
     status = filters.get("status")
     search = filters.get("search")
 
-    # 1. Cross-track fetch with DB-applicable filters (status/search/track).
-    tracks = [track] if track in stats.TRACKS else list(stats.TRACKS)
-    rows: list[dict[str, Any]] = []
-    for t in tracks:
-        rows.extend(
-            applications_query.fetch_apps_for_track(
-                t, status=status, search=search,
-                limit=applications_query.FETCH_CAP,
-            )
-        )
+    # 1. Cross-track fetch with DB-applicable filters (status/search/track/year).
+    rows = applications_query.fetch_apps(
+        track, status=status, search=search, year=filters.get("year"),
+    )
 
     pairs = [(r["track"], r["id"]) for r in rows]
 
@@ -621,6 +616,8 @@ def fetch_pipeline(filters: dict[str, Any]) -> dict[str, Any]:
             "applicationId":    stats.compose_display_id(r["track"], r.get("display_seq")),
             "track":            eff,
             "native_track":     r["track"],
+            "is_rdi":           stats.is_rdi(r),
+            "cohort_year":      r.get("cohort_year"),
             "name":             name,
             "org":              r.get("basic_org"),
             "founder":          r.get("basic_full_name"),
@@ -786,6 +783,7 @@ def fetch_detail(track: str, application_id: str) -> dict[str, Any] | None:
         "meta":                 meta,
         "batch":                (batch_list[0] if batch_list else None),
         "batches":              batch_list,
+        **applications_query.detail_cohort_fields(track, app_row, ai_screening),
     }
 
 
@@ -859,8 +857,11 @@ def _reviewer_work(active_keys: set, submitted_keys: set, status_of) -> tuple[se
     return completed, work - completed
 
 
-def fetch_roster() -> dict[str, Any]:
+def fetch_roster(year: int | None = None) -> dict[str, Any]:
     """Reviewer roster with per-reviewer workload + consistency metrics.
+
+    ``year`` limits workload, consistency and batch chips to that cohort
+    year's apps and batches (None = every year).
 
     All sub-tables are bulk-fetched once and grouped in Python (no per-reviewer
     N+1). Consistency compares the reviewer's weighted overall (reviewer_query.
@@ -935,7 +936,8 @@ def fetch_roster() -> dict[str, Any]:
     # _assignment_batch_name (the reviewer's own batches first) — the same rule
     # the Manage drawer uses, so the row split and the drawer agree.
     batch_names: dict[str, str | None] = {
-        b["id"]: b.get("name") for b in _fetch("batches") if b.get("id")
+        b["id"]: b.get("name") for b in _fetch("batches")
+        if b.get("id") and (year is None or b.get("cohort_year") == year)
     }
     app_batches: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for link in _fetch("application_batches"):
@@ -952,11 +954,24 @@ def fetch_roster() -> dict[str, Any]:
     # / applications_query.detach_application_from_review) can never re-appear
     # in the roster via a not-yet-cleaned-up row; non-open statuses mark an
     # unreviewed assignment as stale (_reviewer_work).
+    # With a year, apps of other years are absent here, so they are not work
+    # (status None) and their reviews / batch links drop out below.
     app_status: dict[tuple[str, str], str | None] = {}
     for tbl, trk in (("tir_applications", "tir"), ("sip_applications", "sip")):
-        for row in _fetch_all(lambda t=tbl: sb.table(t).select("id,status")):
+        def _apps(t=tbl):
+            q = sb.table(t).select("id,status,cohort_year")
+            return q.eq("cohort_year", year) if year is not None else q
+        for row in _fetch_all(_apps):
             if row.get("id"):
                 app_status[(row["id"], trk)] = row.get("status")
+    if year is not None:
+        for rid in reviewer_ids:
+            reviews_by_rev[rid] = [
+                r for r in reviews_by_rev[rid]
+                if (r.get("application_id"), r.get("application_track")) in app_status]
+            assignments_by_rev[rid] = [
+                a for a in assignments_by_rev[rid]
+                if (a.get("application_id"), a.get("application_track")) in app_status]
 
     out: list[dict[str, Any]] = []
     for rid in reviewer_ids:
@@ -1058,14 +1073,15 @@ def fetch_roster() -> dict[str, Any]:
     return {"reviewers": out}
 
 
-def fetch_reviewer_applications(user_id: str) -> dict[str, Any]:
+def fetch_reviewer_applications(user_id: str, year: int | None = None) -> dict[str, Any]:
     """One reviewer's work for the admin "Manage Applications" drawer — the
     SAME set the roster counts as ``assigned`` (_reviewer_work): live
     assignments on apps still in review, reviewed or not. A removed (detached)
     reviewed app is not listed, so it can be assigned back. Returns
     ``{"applications": [...]}`` with each row:
-    ``{id, track, effective_track, display_id, project, industry, status,
-    batch, reviewStatus, assignment_id, detached}`` (track is NATIVE). ``detached`` = reviewed but no live assignment
+    ``{id, track, effective_track, is_rdi, cohort_year, display_id, project,
+    industry, status, batch, reviewStatus, assignment_id, detached}`` (track
+    is NATIVE). ``year`` keeps only that cohort year's apps. ``detached`` = reviewed but no live assignment
     (``assignment_id`` is then None). ``batch`` is None when the app belongs to
     no batch (UI → "Random allotment").
     """
@@ -1116,6 +1132,8 @@ def fetch_reviewer_applications(user_id: str) -> dict[str, Any]:
         for r in data:
             app_rows[(track, r["id"])] = r
 
+    if year is not None:
+        app_rows = {k: r for k, r in app_rows.items() if r.get("cohort_year") == year}
     done, pending = _reviewer_work(
         set(active_by_key), submitted,
         lambda k: (app_rows.get(k) or {}).get("status"),
@@ -1147,6 +1165,8 @@ def fetch_reviewer_applications(user_id: str) -> dict[str, Any]:
             "id":            app_id,
             "track":         track,  # NATIVE — writes key off it
             "effective_track": r.get("moved_to_track") or track,
+            "is_rdi":        stats.is_rdi(r, track),
+            "cohort_year":   r.get("cohort_year"),
             "display_id":    stats.compose_display_id(track, r.get("display_seq")),
             "project":       project,
             "industry":      (industries.get(key) or {}).get("label"),
@@ -1596,11 +1616,13 @@ def fetch_audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
     return filtered
 
 
-def fetch_unassigned_apps(track: str | None = None) -> list[dict[str, Any]]:
+def fetch_unassigned_apps(track: str | None = None,
+                          year: int | None = None) -> list[dict[str, Any]]:
     """Non-draft applications with NO active reviewer_assignment.
 
     Used by the rebalance endpoint. `track` restricts to one track; otherwise
-    both are considered. Returns ``[{"application_id", "application_track"}]``.
+    both are considered; `year` to one cohort year. Returns
+    ``[{"application_id", "application_track"}]``.
     """
     from app.services.batch_membership import closed_statuses
 
@@ -1620,8 +1642,13 @@ def fetch_unassigned_apps(track: str | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for t in tracks:
         table = "tir_applications" if t == "tir" else "sip_applications"
+        def _apps(table=table):
+            q = sb.table(table).select("id,status,cohort_year")
+            if year is not None:
+                q = q.eq("cohort_year", year)
+            return q.order("id")
         try:
-            rows = _fetch_all(lambda table=table: sb.table(table).select("id,status").order("id"))
+            rows = _fetch_all(_apps)
         except Exception as exc:
             log.warning("rebalance: app fetch failed",
                         extra={"track": t, "err": str(exc)})

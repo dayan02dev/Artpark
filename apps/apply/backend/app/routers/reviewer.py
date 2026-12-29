@@ -28,7 +28,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..deps import get_current_user
 from ..rbac import require_capability
-from ..services import applications_query, review_presenter, reviewer_query, state_machine, vip_memo, vip_memo_export, vip_memo_v2
+from ..services import (
+    applications_query,
+    cohort_stats,
+    cohorts,
+    review_presenter,
+    reviewer_query,
+    state_machine,
+    vip_memo,
+    vip_memo_export,
+    vip_memo_v2,
+)
 from ..services import rubric as rubric_service
 from ..services.audit import write_audit
 from ..services.founder_check.render import merge_sections as _merge_founder_sections
@@ -43,19 +53,35 @@ router = APIRouter(prefix="/reviewer", tags=["reviewer"])
     "/assignments",
     dependencies=[Depends(require_capability("view_assigned_apps"))],
 )
-async def list_assignments(user: dict = Depends(get_current_user)) -> dict:
+async def list_assignments(
+    year: int | None = Query(None),
+    user: dict = Depends(get_current_user),
+) -> dict:
     return {
-        "assignments": reviewer_query.fetch_inbox(user["user_id"]),
+        "assignments": reviewer_query.fetch_inbox(user["user_id"], cohorts.resolve_year(year)),
     }
+
+
+@router.get(
+    "/cohort-years",
+    dependencies=[Depends(require_capability("view_assigned_apps"))],
+)
+async def get_cohort_years(user: dict = Depends(get_current_user)) -> dict:
+    """Year picker; counts cover only the caller's own assigned / reviewed apps."""
+    return cohort_stats.cohort_years(reviewer_query.reviewer_app_keys(user["user_id"]))
 
 
 @router.get(
     "/queue",
     dependencies=[Depends(require_capability("view_assigned_apps"))],
 )
-async def get_queue(user: dict = Depends(get_current_user)) -> list[dict]:
-    """Spec §4.2 — canonical reviewer queue (replaces the prototype's buildReviewerQueue())."""
-    return reviewer_query.fetch_queue(user["user_id"])
+async def get_queue(
+    year: int | None = Query(None),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    """Spec §4.2 — canonical reviewer queue (replaces the prototype's buildReviewerQueue())
+    for one cohort year (default: open cohort, else the latest)."""
+    return reviewer_query.fetch_queue(user["user_id"], cohorts.resolve_year(year))
 
 
 @router.get(
@@ -102,6 +128,7 @@ async def get_application_content(
         "track": track,
         "also_in_track": applications_query.also_in_track(app_row.get("basic_email"), track),
         "moved_to_track": app_row.get("moved_to_track"),
+        **applications_query.detail_cohort_fields(track, app_row, payload.get("ai_screening")),
         "application": app_row,
         "name": ai.get("project_name") or app_row.get("basic_org")
                 or app_row.get("basic_full_name") or "—",
@@ -1069,9 +1096,13 @@ async def list_reviews(
     "/history",
     dependencies=[Depends(require_capability("view_assigned_apps"))],
 )
-async def get_history(user: dict = Depends(get_current_user)) -> dict:
-    """Spec §4.5 — submitted reviews + AI variance + current admin decision."""
-    return reviewer_query.fetch_history(user["user_id"])
+async def get_history(
+    year: int | None = Query(None),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Spec §4.5 — submitted reviews + AI variance + current admin decision,
+    for one cohort year (default: open cohort, else the latest)."""
+    return reviewer_query.fetch_history(user["user_id"], cohorts.resolve_year(year))
 
 
 @router.get(

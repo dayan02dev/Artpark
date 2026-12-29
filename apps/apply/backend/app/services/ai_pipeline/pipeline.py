@@ -1,5 +1,9 @@
 """Orchestrator: application row -> classify -> score -> summarize -> ScoreResult,
 plus persistence into ai_screening. Used by the SQS worker and the backfill.
+
+RDI applications (VIP + rdi_apply Yes) also get the RDI project document read
+into the scoring text and, after scoring, an RDI extraction + flags. That step
+never fails the run: its failures are stored in ``rdi_extraction.error``.
 """
 from __future__ import annotations
 
@@ -14,9 +18,10 @@ from app.services import industry_categories
 from app.supabase_client import get_admin_client
 from workers.ai_screener.scoring import ScoreResult, compute_overall
 
+from . import rdi_extraction
 from .classifier_agent import ClassifierAgent
 from .scoring_agent import ScoringAgent
-from .serialize import build_app_text
+from .serialize import build_app_text, is_rdi
 from .summary_agent import SummaryAgent
 
 log = logging.getLogger(__name__)
@@ -70,6 +75,22 @@ def _sections(app_id: str, app_text: str, *, cache_dir, no_cache: bool) -> dict 
         return None
 
 
+def _rdi_document(client: Any, app_row: dict) -> rdi_extraction.RdiDocument:
+    try:
+        return rdi_extraction.load_document(client, app_row)
+    except Exception as exc:  # noqa: BLE001 — load_document is total; belt for scoring
+        log.warning("rdi document stage failed", extra={"app_id": app_row.get("id"), "err": str(exc)})
+        return rdi_extraction.RdiDocument(None, rdi_extraction.ERR_UNREADABLE)
+
+
+def _rdi(app_id: str, app_row: dict, document: rdi_extraction.RdiDocument, form_text: str, *,
+         cache_dir, no_cache: bool) -> tuple[dict, list[dict]]:
+    """(rdi_extraction, rdi_flags). Best-effort: never blocks scoring."""
+    extraction = rdi_extraction.extract(app_id, document, form_text, cache_dir=cache_dir,
+                                        no_cache=no_cache)
+    return extraction, rdi_extraction.compute_flags(app_row, extraction)
+
+
 # module-level scratch so _classify can log an id without threading it through
 _APP_ID: dict[str, str] = {}
 
@@ -91,7 +112,9 @@ def run_for_application(
         raise ValueError(f"application_id={app_id} not found in {table}")
 
     _APP_ID["id"] = app_id
-    app_text = build_app_text(app_row, track)
+    rdi = is_rdi(app_row, track)
+    document = _rdi_document(client, app_row) if rdi else None
+    app_text = build_app_text(app_row, track, rdi_document_text=document.text if document else None)
 
     classification = _classify(app_text, cache_dir=cache_dir, no_cache=no_cache)
     scores, _sflags = _score(app_id, app_text, cache_dir=cache_dir, no_cache=no_cache)
@@ -100,6 +123,11 @@ def run_for_application(
         cache_dir=cache_dir, no_cache=no_cache,
     )
     sections = _sections(app_id, app_text, cache_dir=cache_dir, no_cache=no_cache)
+    rdi_result, rdi_flags = (
+        _rdi(app_id, app_row, document, build_app_text(app_row, track),
+             cache_dir=cache_dir, no_cache=no_cache)
+        if document is not None else (None, None)
+    )
 
     def _sc(key: str) -> float:
         return float((scores.get(key) or {}).get("score", 0.0))
@@ -125,6 +153,8 @@ def run_for_application(
         new_industry_proposal=classification.get("new_industry_proposal"),
         project_name=classification.get("project_name"),
         sections=sections,
+        rdi_extraction=rdi_result,
+        rdi_flags=rdi_flags,
     )
 
 
@@ -179,6 +209,10 @@ def persist(
     # failed re-run leaves any previously-good sections intact (never NULLs it).
     if result.sections is not None:
         row["sections"] = result.sections
+    # RDI columns only for RDI apps (None elsewhere), so non-RDI rows are untouched.
+    if result.rdi_extraction is not None:
+        row["rdi_extraction"] = result.rdi_extraction
+        row["rdi_flags"] = result.rdi_flags or []
     client.table("ai_screening").upsert(
         row, on_conflict="application_id,application_track"
     ).execute()

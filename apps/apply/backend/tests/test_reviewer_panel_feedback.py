@@ -19,7 +19,7 @@ ADMIN = "adm-1"
 REVIEW_KEYS = {"id", "reviewer_name", "recommendation", "quick_notes", "strengths",
                "concerns", "comments", "flags", "disagree_with_ai", "submitted_at",
                "score_problem", "score_solution", "score_tech", "score_founders", "overall"}
-DECISION_KEYS = {"id", "gate_stage", "decision", "rationale", "decided_by",
+DECISION_KEYS = {"id", "gate_stage", "decision", "rationale", "applicant_feedback", "decided_by",
                  "decided_by_name", "decided_at"}
 
 

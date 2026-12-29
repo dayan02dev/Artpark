@@ -53,6 +53,7 @@ from ..models.auth import (
     UserInfo,
     UserMe,
 )
+from ..services import cohorts
 from ..services.email_guard import is_disposable_email
 from ..supabase_client import get_admin_client, get_anon_client
 from ..utils.rate_limit import (
@@ -200,13 +201,11 @@ async def request_otp(payload: OTPRequest, request: Request):
         # Track intake closed → do not create NEW accounts via that track's
         # signup path. `should_create_user: False` only blocks brand-new
         # emails; existing applicants still receive their OTP and sign in.
-        # Each track is gated independently via TIR_SUBMISSIONS_CLOSED /
-        # SIP_SUBMISSIONS_CLOSED.
-        if (payload.track == "tir" and settings.tir_submissions_closed) or (
-            payload.track == "sip" and settings.sip_submissions_closed
-        ):
+        # Each track is gated independently by cohorts.intake_open (the open
+        # cohort's tir_open/sip_open plus the *_SUBMISSIONS_CLOSED kill switch).
+        if not cohorts.intake_open(payload.track):
             options["should_create_user"] = False
-    elif settings.tir_submissions_closed and settings.sip_submissions_closed:
+    elif not cohorts.intake_open("tir") and not cohorts.intake_open("sip"):
         # No track given (sign-in / resend screens) while BOTH intakes are
         # closed: existing accounts still get their OTP, but no new account
         # may be created through this back door.
@@ -248,13 +247,23 @@ async def request_otp(payload: OTPRequest, request: Request):
 
 
 @router.get("/signup-options")
-async def signup_options() -> dict[str, bool]:
+async def signup_options() -> dict:
     """Which account types the sign-up page offers right now. TIR and VIP
-    accounts follow their intake flags (the same ones request-otp enforces);
-    careers and vendor accounts are always open."""
+    accounts follow cohorts.intake_open (the same gate request-otp enforces);
+    careers and vendor accounts are always open. Also tells the wizards which
+    cohort they are applying to, when the next intake opens, the re-apply
+    cooldown and which 2027 features are on."""
+    nxt = cohorts.next_opens_on()
     return {
-        "tir_open": not settings.tir_submissions_closed,
-        "sip_open": not settings.sip_submissions_closed,
+        "tir_open": cohorts.intake_open("tir"),
+        "sip_open": cohorts.intake_open("sip"),
+        "cohort_year": cohorts.intake_year(),
+        "next_opens_on": nxt.isoformat() if nxt else None,
+        "reapply_cooldown_months": settings.reapply_cooldown_months,
+        "features": {
+            "rdi": settings.feature_rdi,
+            "reapply_gate": settings.feature_reapply_gate,
+        },
     }
 
 

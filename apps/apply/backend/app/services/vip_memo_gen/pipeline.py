@@ -8,7 +8,8 @@ import base64
 import logging
 
 from app.services import vip_memo_v2_export
-from app.services.vip_memo_gen import extract, market, openrouter, research, store, writer
+from app.services.ai_pipeline.serialize import is_rdi
+from app.services.vip_memo_gen import extract, market, openrouter, rdi, research, store, writer
 from app.services.vip_memo_gen.budget import (
     Budget,
     BudgetExceeded,
@@ -133,7 +134,10 @@ def generate(client, memo_id: str, cfg: GenConfig | None = None, *, final_attemp
         if not rows:
             return finish("failed", f"application not found in {track}_applications")
         app_row = rows[0]
-        block = build_application_block(app_row, track)
+        # RDI applications get the RDI sections; every other memo is generated as before.
+        facts = (rdi.rdi_facts(app_row, rdi.load_extraction(client, application_id, track))
+                 if is_rdi(app_row, track) else None)
+        block = build_application_block(app_row, track, facts)
         records.append(InputRecord("field", None, None, None, "form", len(block), False, None))
 
         methods: dict[str, str] = {}
@@ -191,11 +195,16 @@ def generate(client, memo_id: str, cfg: GenConfig | None = None, *, final_attemp
         notes: list[str] = []
         used: dict = {}
         try:
-            memo = writer.write(render_writer_messages(block, documents, found.json_text), cfg, budget,
-                                runs, deadline, notes=notes, used=used)
+            messages = render_writer_messages(
+                block, documents, found.json_text,
+                rdi_questions=rdi.baseline_questions(facts) if facts is not None else None)
+            memo = writer.write(messages, cfg, budget, runs, deadline, notes=notes, used=used,
+                                rdi=facts is not None)
         finally:
             if used.get("writer"):
                 models["writer_used"] = used["writer"]
+        if facts is not None:
+            memo = rdi.apply_facts(memo, facts)
         memo["source_files"] = state["source_files"]
         # Dedicated market research + rewrite under its own ceiling; best-effort, so a
         # failure keeps the writer's market section.

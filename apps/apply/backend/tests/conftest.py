@@ -42,3 +42,26 @@ def client() -> TestClient:
         app.state.limiter.reset()
 
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _cohorts_default(monkeypatch):
+    """No test talks to the real application_cohorts table.
+
+    Default world: one open 2027 cohort with both intakes open, and the staff
+    year filter OFF (resolve_year -> None) so legacy list tests see every row.
+    Tests about cohorts override `app.services.cohorts.list_cohorts` and set
+    `settings.feature_year_filter` themselves.
+    """
+    from app.config import settings
+    from app.services import cohorts
+
+    cohorts.clear_cache()
+    monkeypatch.setattr(
+        cohorts,
+        "list_cohorts",
+        lambda: [cohorts.Cohort(year=2027, state="open", tir_open=True, sip_open=True, next_opens_on=None)],
+    )
+    monkeypatch.setattr(settings, "feature_year_filter", False)
+    yield
+    cohorts.clear_cache()

@@ -110,10 +110,10 @@ _BASE_LIST_COLUMNS = (
     "id,status,basic_full_name,basic_email,basic_org,"
     "submitted_at,created_at,"
     "solution_describe,solution_core_tech,problem_describe,"
-    "display_seq,moved_to_track"
+    "display_seq,moved_to_track,cohort_year"
 )
 _TIR_EXTRA_COLUMNS = ",solution_stage"
-_SIP_EXTRA_COLUMNS = ",sip_traction,sip_trl"
+_SIP_EXTRA_COLUMNS = ",sip_traction,sip_trl,rdi_apply"
 
 # Backward-compat alias — some callers (and tests) reference LIST_COLUMNS
 # as the canonical column list. Keep it pointing at the union so a code
@@ -209,11 +209,13 @@ def _query_track_table(
     *,
     status: str | None = None,
     search: str | None = None,
+    year: int | None = None,
     limit: int = FETCH_CAP,
 ) -> list[dict[str, Any]]:
     """Raw single-table fetch of non-draft rows on `track` with DB-applicable
     filters, each stamped with its NATIVE ``track``. No track-move overlay —
-    callers compose the effective-track view from these."""
+    callers compose the effective-track view from these. ``year`` limits to
+    one cohort year (None = every year)."""
     try:
         sb = get_admin_client()
         or_filter: str | None = None
@@ -255,6 +257,8 @@ def _query_track_table(
             )
             if status:
                 q = q.eq("status", status)
+            if year is not None:
+                q = q.eq("cohort_year", year)
             return q
 
         def _make_query():
@@ -304,6 +308,7 @@ def fetch_apps_for_track(
     *,
     status: str | None = None,
     search: str | None = None,
+    year: int | None = None,
     limit: int = FETCH_CAP,
 ) -> list[dict[str, Any]]:
     """Return non-draft applications whose EFFECTIVE track is `track`.
@@ -324,24 +329,152 @@ def fetch_apps_for_track(
 
     Partitioning on ``moved_to_track`` happens in Python so this is backend-
     agnostic (works with the in-memory test double, whose ``.is_``/``.neq`` are
-    no-ops). ``status``/``search`` are still pushed to PostgREST.
+    no-ops). ``status``/``search``/``year`` are still pushed to PostgREST.
     """
     other = _other_track(track)
     native = [
-        r for r in _query_track_table(track, status=status, search=search, limit=limit)
+        r for r in _query_track_table(track, status=status, search=search,
+                                      year=year, limit=limit)
         if not r.get("moved_to_track")
     ]
     moved_in = [
-        r for r in _query_track_table(other, status=status, search=search, limit=limit)
+        r for r in _query_track_table(other, status=status, search=search,
+                                      year=year, limit=limit)
         if r.get("moved_to_track") == track
     ]
     return native + moved_in
+
+
+# List `track` filter values: the two tracks plus "rdi" (VIP apps that applied
+# to the RDI Scheme — a subset of effective sip, not a track of its own).
+RDI = "rdi"
+TRACK_FILTER_PATTERN = "^(tir|sip|rdi)$"
+
+
+def fetch_apps(
+    track: str | None,
+    *,
+    status: str | None = None,
+    search: str | None = None,
+    year: int | None = None,
+    limit: int = FETCH_CAP,
+) -> list[dict[str, Any]]:
+    """Non-draft apps for a list ``track`` filter: tir | sip | rdi | None (both
+    tracks). Effective-track membership as in ``fetch_apps_for_track``."""
+    tracks = ["sip"] if track == RDI else ([track] if track in stats.TRACKS else list(stats.TRACKS))
+    rows: list[dict[str, Any]] = []
+    for t in tracks:
+        rows.extend(fetch_apps_for_track(t, status=status, search=search,
+                                         year=year, limit=limit))
+    if track == RDI:
+        rows = [r for r in rows if stats.is_rdi(r)]
+    return rows
 
 
 def effective_track(row: dict[str, Any]) -> str | None:
     """Display/filter track for a row under the track-move overlay:
     ``moved_to_track`` when the app has been moved, else its native ``track``."""
     return row.get("moved_to_track") or row.get("track")
+
+
+def _inr(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def rdi_block(
+    native_track: str, app_row: dict[str, Any], ai_screening: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The RDI Scheme answers of a VIP app plus the AI extraction of its project
+    document, or None when the app never answered the RDI question (TIR apps,
+    pre-2027 VIP apps).
+
+    ``committed_total`` = sum of the investors' committed amounts.
+    ``uncovered_inr`` = total_raise - amount asked (AI extraction) -
+    committed_total; None when the total raise or the amount asked is unknown.
+    ``project_file.path`` signs through the detail's file signed-url endpoint.
+    """
+    if native_track != "sip" or not app_row.get("rdi_apply"):
+        return None
+    investors = [i for i in (app_row.get("rdi_investors") or []) if isinstance(i, dict)]
+    committed = sum(_inr(i.get("amount_inr")) or 0 for i in investors)
+    ai = ai_screening or {}
+    extraction = ai.get("rdi_extraction")
+    total_raise = _inr(app_row.get("rdi_total_raise"))
+    asked = _inr((extraction or {}).get("amount_asked_inr"))
+    pf = app_row.get("rdi_project_file")
+    project_file = (
+        {"name": pf.get("name"), "path": _path_of(pf), "size": pf.get("size"),
+         "mime": pf.get("mime")}
+        if isinstance(pf, dict) and _path_of(pf) else None
+    )
+    return {
+        "apply":           app_row.get("rdi_apply"),
+        "private_capital": app_row.get("rdi_private_capital"),
+        "investors":       investors,
+        "total_raise":     total_raise,
+        "valuation":       _inr(app_row.get("rdi_valuation")),
+        "project_file":    project_file,
+        "extraction":      extraction,
+        "flags":           ai.get("rdi_flags") or [],
+        "committed_total": committed,
+        "uncovered_inr":   (total_raise - asked - committed
+                            if total_raise is not None and asked is not None else None),
+    }
+
+
+_OTHER_APP_COLUMNS = "id,user_id,status,moved_to_track,display_seq,cohort_year,submitted_at"
+
+
+def fetch_other_applications(
+    user_id: str | None, exclude_id: str,
+) -> list[dict[str, Any]]:
+    """The same applicant's other non-draft applications (any year, both
+    tables), newest cohort first: ``[{track, effective_track, id, display_id,
+    cohort_year, status, is_rdi}]`` (``track`` = native). Failure-tolerant per
+    table: a failed read leaves that table's apps out."""
+    if not user_id:
+        return []
+    found: list[tuple[tuple[int, str], dict[str, Any]]] = []
+    for track in stats.TRACKS:
+        cols = _OTHER_APP_COLUMNS + (",rdi_apply" if track == "sip" else "")
+        try:
+            rows = (
+                get_admin_client().table(track_table(track)).select(cols)
+                .eq("user_id", user_id).neq("status", "draft").execute().data
+            ) or []
+        except Exception as exc:
+            log.warning("applications_query.fetch_other_applications failed",
+                        extra={"track": track, "err": str(exc)})
+            continue
+        for r in staff_exclusions.visible(rows):
+            if (r.get("user_id") != user_id or r.get("id") == exclude_id
+                    or (r.get("status") or "draft") == "draft"):
+                continue
+            found.append(((r.get("cohort_year") or 0, r.get("submitted_at") or ""), {
+                "track":           track,
+                "effective_track": r.get("moved_to_track") or track,
+                "id":              r["id"],
+                "display_id":      stats.compose_display_id(track, r.get("display_seq")),
+                "cohort_year":     r.get("cohort_year"),
+                "status":          r.get("status"),
+                "is_rdi":          stats.is_rdi(r, track),
+            }))
+    found.sort(key=lambda kv: kv[0], reverse=True)
+    return [item for _key, item in found]
+
+
+def detail_cohort_fields(
+    native_track: str, app_row: dict[str, Any], ai_screening: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Cohort/RDI keys shared by the admin, leadership and reviewer detail
+    payloads: ``is_rdi``, ``cohort_year``, ``rdi`` and ``other_applications``."""
+    return {
+        "is_rdi":             stats.is_rdi(app_row, native_track),
+        "cohort_year":        app_row.get("cohort_year"),
+        "rdi":                rdi_block(native_track, app_row, ai_screening),
+        "other_applications": fetch_other_applications(app_row.get("user_id"),
+                                                       app_row.get("id")),
+    }
 
 
 # Max ids per `in.(…)` filter: 150 uuids ≈ 6 KB of URL, well under proxy limits.
@@ -647,14 +780,15 @@ _SIP_FILE_FIELDS: list[tuple[str, str]] = [
     ("sip_patents_files", "array"),
     ("sip_pitch_deck", "single"),
     ("sip_cap_table_file", "single"),
+    ("rdi_project_file", "single"),
 ]
 
 # (track, field) → bucket. Source of truth: migration 010 (renamed the TIR
 # buckets created in 002/004/006 to tir-*; the old un-prefixed buckets survive
 # only as empty husks) and 011 (SIP). TIR evidence/deck → "tir-evidence-files";
 # TIR milestone → "tir-milestone-files". SIP milestone → "sip-milestone-files";
-# all other SIP evidence (pitch deck, cap table, traction LOIs, patents) →
-# "sip-evidence-files".
+# all other SIP evidence (pitch deck, cap table, traction LOIs, patents, RDI
+# project document — 050) → "sip-evidence-files".
 _FIELD_BUCKET: dict[tuple[str, str], str] = {
     ("tir", "evidence_files"): "tir-evidence-files",
     ("tir", "evidence_deck"): "tir-evidence-files",
@@ -664,6 +798,7 @@ _FIELD_BUCKET: dict[tuple[str, str], str] = {
     ("sip", "sip_patents_files"): "sip-evidence-files",
     ("sip", "sip_pitch_deck"): "sip-evidence-files",
     ("sip", "sip_cap_table_file"): "sip-evidence-files",
+    ("sip", "rdi_project_file"): "sip-evidence-files",
 }
 
 
@@ -671,6 +806,7 @@ def _path_of(entry: Any) -> str | None:
     """Pull the storage path out of one file object, tolerating both keys.
 
     Uploads write `path`; some legacy/imported rows carry `storage_path`.
+    The RDI project file stores `path` too (migration 050).
     """
     if not isinstance(entry, dict):
         return None
@@ -895,7 +1031,8 @@ def fetch_status_history_for(
         return []
 
 
-_ADMIN_DECISION_KEYS = ("id", "gate_stage", "decision", "rationale", "decided_by", "decided_at")
+_ADMIN_DECISION_KEYS = ("id", "gate_stage", "decision", "rationale", "applicant_feedback",
+                        "decided_by", "decided_at")
 
 
 def fetch_admin_decisions_for(

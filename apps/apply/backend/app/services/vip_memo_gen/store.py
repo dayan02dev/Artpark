@@ -10,7 +10,7 @@ import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.vip_memo_gen.schema import SECTION_KEYS
+from app.services.vip_memo_gen.schema import RDI_SECTION_KEYS, SECTION_KEYS
 
 BUCKET = "vip-memos"
 STATUSES = ("queued", "running", "ready", "failed", "failed_budget")
@@ -94,6 +94,8 @@ def persist_memo(client, memo_id: str, memo: dict, error: str | None = None) -> 
 
     takeaways = memo.get("takeaways") or {}
     sources = memo.get("sources") or {}
+    # RDI sections (migration 051) follow the ten, only when the memo has them.
+    keys = [*SECTION_KEYS, *(k for k in RDI_SECTION_KEYS if memo["sections"].get(k) is not None)]
     client.table("vip_memo_sections").insert([
         {
             "memo_id": memo_id,
@@ -103,7 +105,7 @@ def persist_memo(client, memo_id: str, memo: dict, error: str | None = None) -> 
             "source_note": sources.get(key),
             "body": memo["sections"][key],
         }
-        for i, key in enumerate(SECTION_KEYS)
+        for i, key in enumerate(keys)
     ]).execute()
 
     questions = memo.get("questions") or []

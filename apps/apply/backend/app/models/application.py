@@ -21,7 +21,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from ..services.stats import compose_display_id
 
 # ─── Upper bounds — sized to be generous but kill pathological input ──
 # String caps match the UI's textarea/ input limits + slack. Integers and
@@ -214,6 +216,19 @@ class ApplicationRead(ApplicationUpdate):
     edited_after_submit: bool = False
     last_edited_at: datetime | None = None
 
+    # Cohorts / display IDs (migration 050) and the track-move overlay (036).
+    cohort_year: int | None = None
+    display_seq: int | None = None
+    moved_to_track: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def display_id(self) -> str | None:
+        """Human ID (TIR-27340) once submitted; drafts hold no real number."""
+        if self.status == "draft" or self.display_seq is None:
+            return None
+        return compose_display_id("tir", self.display_seq)
+
 
 def drop_string_length_caps(model_cls: type[BaseModel]) -> None:
     """Strip min/max-length constraints from every field of a READ model.
@@ -244,12 +259,8 @@ class SubmissionResult(BaseModel):
     ok: bool
     application_id: str
     submitted_at: datetime
-
-
-class SubmissionErrors(BaseModel):
-    """422 body when a submission fails strict validation."""
-    missing_fields: list[str]
-    invalid_fields: list[dict[str, str]]
+    display_id: str
+    cohort_year: int
 
 
 class CompletionStatus(BaseModel):

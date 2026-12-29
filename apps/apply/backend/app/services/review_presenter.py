@@ -9,6 +9,9 @@ Formatting contract (REVIEWER_BACKEND_HANDOFF.md §2.3):
   * None/empty     -> omitted entirely
 The field maps below are the single source of truth — when a wizard question
 is added, add one row here and the UI needs no change.
+
+Questions first asked in a later cohort (NEW_QUESTIONS) read "Not asked in
+this cycle" on older applications instead of disappearing.
 """
 
 from __future__ import annotations
@@ -42,6 +45,10 @@ SIP_FIELD_MAP: list[tuple[str, str, str]] = [
     ("Execution milestone",          "execution_milestone",         "long"),
     ("Execution infrastructure",     "execution_infrastructure",    "long"),
     ("What will break first",        "execution_will_break",        "long"),
+    ("Applying for RDI Scheme",      "rdi_apply",                   "fact"),
+    ("RDI private capital identified", "rdi_private_capital",       "fact"),
+    ("RDI total raise",              "rdi_total_raise",             "fact"),
+    ("RDI valuation",                "rdi_valuation",               "fact"),
 ]
 
 # Section layout: (num, title, [(prompt, column), ...]) — mirrors the wizard.
@@ -107,15 +114,88 @@ SIP_SECTIONS: list[tuple[str, str, list[tuple[str, str]]]] = [
         ("Infrastructure needed",           "execution_infrastructure"),
         ("What will break first",           "execution_will_break"),
     ]),
-    ("05", "Evidence", [
+    ("05", "RDI Scheme", [
+        ("Do you want to apply for the RDI Scheme?",  "rdi_apply"),
+        ("Do you have the private capital identified?", "rdi_private_capital"),
+        ("Your current investors",                    "rdi_investors"),
+        ("Total amount you are raising (₹)",          "rdi_total_raise"),
+        ("Valuation (₹)",                             "rdi_valuation"),
+        ("TRL 4 innovation project under RDI",        "rdi_project_file"),
+    ]),
+    ("06", "Evidence", [
         ("Demo video URL",                  "sip_demo_video_url"),
     ]),
-    ("06", "Declaration", [
+    ("07", "Declaration", [
         ("Information is truthful",         "declaration_truthful"),
         ("Consent to reference checks",     "declaration_ref_checks"),
         ("Accepted terms",                  "declaration_terms"),
     ]),
 ]
+
+NOT_ASKED = "Not asked in this cycle"
+
+# column → first cohort year whose wizard asked it. Only the entry question of
+# a conditional group is listed (its follow-ups stay hidden when unanswered).
+NEW_QUESTIONS: dict[str, int] = {"rdi_apply": 2027}
+
+
+def _inr(n: int) -> str:
+    """₹ amount with Indian digit grouping: 5000000 → '₹50,00,000'."""
+    digits = str(abs(n))
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return ("-" if n < 0 else "") + "₹" + ",".join([*groups, tail])
+
+
+def _money(raw) -> str:
+    return _inr(raw) if isinstance(raw, int) and not isinstance(raw, bool) else str(raw)
+
+
+def _investors(raw) -> str:
+    lines = []
+    for inv in raw if isinstance(raw, list) else []:
+        if not isinstance(inv, dict):
+            continue
+        line = str(inv.get("name") or "—")
+        if inv.get("amount_inr") is not None:
+            line += f" — {_money(inv['amount_inr'])}"
+        if inv.get("mode"):
+            line += f" ({inv['mode']})"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _file_name(raw) -> str:
+    return str(raw.get("name") or "File") if isinstance(raw, dict) else str(raw)
+
+
+# Columns whose stored value is not display text.
+_FORMATTERS = {
+    "rdi_investors":    _investors,
+    "rdi_total_raise":  _money,
+    "rdi_valuation":    _money,
+    "rdi_project_file": _file_name,
+}
+
+
+def _display(col: str, raw) -> str:
+    if isinstance(raw, bool):
+        return "Yes" if raw else "No"
+    fmt = _FORMATTERS.get(col)
+    return fmt(raw) if fmt else str(raw)
+
+
+def _not_asked(row: dict, col: str) -> bool:
+    """True when ``col`` was not yet a question in the app's cohort year."""
+    first = NEW_QUESTIONS.get(col)
+    year = row.get("cohort_year")
+    return first is not None and isinstance(year, int) and year < first
+
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z₹\"'(])")
 _BULLET_MARKERS = re.compile(r"\s*[•·]\s*")
@@ -164,7 +244,7 @@ def build_fields(row: dict, field_map: list[tuple[str, str, str]]) -> list[dict]
         raw = row.get(col)
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue
-        value = str(raw).strip()
+        value = _display(col, raw).strip()
         if kind == "fact" or _is_fact(value):
             out.append({"label": label, "value": value, "short": True})
         else:
@@ -180,12 +260,10 @@ def build_sections(row: dict, track: str) -> list[dict]:
         for prompt, col in questions:
             raw = row.get(col)
             if raw is None or raw == "" or raw == []:
+                if _not_asked(row, col):
+                    qs.append({"prompt": prompt, "answer": NOT_ASKED, "type": "text"})
                 continue
-            if isinstance(raw, bool):
-                answer = "Yes" if raw else "No"
-            else:
-                answer = str(raw)
-            qs.append({"prompt": prompt, "answer": answer, "type": "text"})
+            qs.append({"prompt": prompt, "answer": _display(col, raw), "type": "text"})
         sections.append({"num": num, "title": title, "questions": qs})
     return sections
 
@@ -213,6 +291,10 @@ def collect_attachment_paths(row: dict, track: str) -> list[dict]:
             if isinstance(f, dict) and f.get("path"):
                 out.append({"kind": "patent", "name": f.get("name") or "patent",
                             "storage_path": f["path"], "bucket": "sip-evidence-files"})
+        rdi = row.get("rdi_project_file")
+        if isinstance(rdi, dict) and rdi.get("path"):
+            out.append({"kind": "rdi_project", "name": rdi.get("name") or "rdi-project",
+                        "storage_path": rdi["path"], "bucket": "sip-evidence-files"})
     else:
         for f in (row.get("evidence_files") or []):
             if isinstance(f, dict) and f.get("storage_path"):

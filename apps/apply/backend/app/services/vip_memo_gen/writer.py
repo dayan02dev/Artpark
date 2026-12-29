@@ -73,11 +73,12 @@ def _load(text: str) -> dict:
     return data
 
 
-def validate(text: str) -> tuple[dict, list[str]]:
-    """Raw model text -> (normalised memo, salvage notes). No model call."""
+def validate(text: str, rdi: bool | None = None) -> tuple[dict, list[str]]:
+    """Raw model text -> (normalised memo, salvage notes). No model call.
+    ``rdi``: see ``schema.salvage`` (None keeps whichever RDI sections are present)."""
     data = _load(text)
     _stamp(data)  # model values for these are never trusted (nor required)
-    data, notes = salvage(data)
+    data, notes = salvage(data, rdi)
     memo, _ = retag(memo_to_dict(parse_memo(data)))
     _stamp(memo)
     return memo, notes
@@ -115,9 +116,10 @@ def _attach(e: BaseException, raw: str, messages: list[str]) -> None:
 
 def write(messages: list[dict], cfg: GenConfig, budget: Budget, runs: RunLog,
           deadline: Deadline | None = None, notes: list[str] | None = None,
-          used: dict | None = None) -> dict:
+          used: dict | None = None, rdi: bool | None = None) -> dict:
     """``notes`` (out): salvage notes of the accepted memo, paths only.
     ``used`` (out): ``{"writer": <model that wrote the memo>}``.
+    ``rdi``: whether the application is an RDI application (see ``schema.salvage``).
 
     A refusal by the writer model is retried once on ``cfg.fallback_model`` (if set)."""
     notes = notes if notes is not None else []
@@ -136,7 +138,7 @@ def write(messages: list[dict], cfg: GenConfig, budget: Budget, runs: RunLog,
         except ModelRefusal as second:
             raise ModelRefusal(REFUSED_BOTH, maybe_billed=False) from second
     try:
-        memo, found = validate(result.text)
+        memo, found = validate(result.text, rdi)
     except MemoValidationError as err:
         failure = _failure("write", result, err, cfg)
         errors = err.messages
@@ -160,7 +162,7 @@ def write(messages: list[dict], cfg: GenConfig, budget: Budget, runs: RunLog,
         _attach(e, write_text, failure.messages)
         raise
     try:
-        memo, found = validate(result.text)
+        memo, found = validate(result.text, rdi)
     except MemoValidationError as err:
         failure = _failure("repair", result, err, cfg)
         failure.raw_write = write_text

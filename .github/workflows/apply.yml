@@ -55,21 +55,11 @@ jobs:
           --deselect tests/test_admin.py::test_admin_application_detail_attaches_profile_and_resume
           --deselect tests/test_admin_platform.py::test_batch_reviewer_unassign_skips_reviewed
           --deselect tests/test_applications.py::test_patch_rejects_unknown_field
-          --deselect tests/test_cross_track_submit_lock.py::test_tir_submit_blocked_when_sip_submitted
-          --deselect tests/test_cross_track_submit_lock.py::test_sip_submit_blocked_when_tir_submitted
           --deselect tests/test_resume.py::test_upload_success_with_mocked_openrouter
           --deselect tests/test_resume.py::test_parse_failure_path
           --deselect tests/test_resume.py::test_apply_to_application_fills_nulls_only
           --deselect tests/test_resume.py::test_get_my_latest_resume
           --deselect tests/test_resume.py::test_get_resume_by_id_forbids_other_user
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_validate_resume_missing
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_validate_linkedin_blank
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_validate_github_blank
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_submit_blocks_when_resume_missing
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_submit_blocks_when_linkedin_blank
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_submit_blocks_when_github_wrong_domain
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_submit_blocks_when_resume_file_id_is_orphan_uuid
-          --deselect tests/test_validate_submission_mandatory_fields.py::test_submit_blocks_with_all_three_fields_missing_at_once
           --deselect tests/test_validation_limits.py::test_application_rejects_unknown_fields
 
   frontend:

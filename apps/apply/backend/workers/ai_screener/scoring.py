@@ -59,6 +59,9 @@ class ScoreResult:
     new_industry_proposal: dict | None = None
     project_name: str | None = None
     sections: dict | None = None
+    # RDI Scheme (VIP apps with rdi_apply = Yes); None for every other app.
+    rdi_extraction: dict | None = None
+    rdi_flags: list | None = None
 
 
 def compute_overall(

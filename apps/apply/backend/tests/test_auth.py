@@ -121,15 +121,21 @@ def test_request_otp_tir_open_creates_account(client, mock_supabase, monkeypatch
     assert call_args["options"]["should_create_user"] is True
 
 
-def test_signup_options_follow_intake_flags(client, monkeypatch):
-    """The sign-up page offers TIR / VIP only while that intake is open."""
+def test_signup_options_follow_intake(client, monkeypatch):
+    """The sign-up page offers TIR / VIP only while that intake is open (open
+    cohort's track flag, with the env kill switch on top)."""
+    from app.services import cohorts
+
+    monkeypatch.setattr(cohorts, "list_cohorts", lambda: [
+        cohorts.Cohort(year=2027, state="open", tir_open=True, sip_open=True, next_opens_on=None),
+    ])
     monkeypatch.setattr(auth_mod.settings, "tir_submissions_closed", True)
-    monkeypatch.setattr(auth_mod.settings, "sip_submissions_closed", False)
 
     res = client.get("/auth/signup-options")
 
     assert res.status_code == 200
-    assert res.json() == {"tir_open": False, "sip_open": True}
+    body = res.json()
+    assert (body["tir_open"], body["sip_open"], body["cohort_year"]) == (False, True, 2027)
 
 
 def test_request_otp_careers_ignores_closed_intake(client, mock_supabase, monkeypatch):

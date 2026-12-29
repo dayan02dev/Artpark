@@ -34,6 +34,7 @@ from .routers import (
     admin_platform,
     admin_users,
     ai_screening,
+    applicant,
     application_templates,
     applications,
     auth,
@@ -47,6 +48,8 @@ from .routers import (
     mentors,
     milestone_files,
     profile_completion,
+    rdi_project_file,
+    reapply_overrides,
     resume,
     reviewer,
     sip_application_templates,
@@ -171,6 +174,7 @@ app.include_router(auth.router)
 app.include_router(applications.router)
 app.include_router(milestone_files.router)
 app.include_router(evidence_files.router)
+app.include_router(resume.public_router)
 app.include_router(resume.router)
 app.include_router(application_templates.router)
 app.include_router(founder_router.router)
@@ -180,14 +184,17 @@ app.include_router(founder_resources_router.router)
 app.include_router(sip_applications.router)
 app.include_router(sip_milestone_files.router)
 app.include_router(sip_evidence_files.router)
+app.include_router(rdi_project_file.router)
 app.include_router(sip_resume.router)
 app.include_router(sip_application_templates.router)
 # Shared
+app.include_router(applicant.router)
 app.include_router(support.router)
 app.include_router(waitlist.router)
 app.include_router(profile_completion.router)
 app.include_router(admin.router)
 app.include_router(admin_platform.router)
+app.include_router(reapply_overrides.router)
 app.include_router(admin_users.router)
 app.include_router(ai_screening.router)
 app.include_router(leadership.router)

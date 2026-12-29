@@ -5,8 +5,9 @@ the two files always carry the same content in the same order:
 
   title → deal snapshot → what → why (5 points) → product → technology edge →
   competitive landscape → addressable market → founding team → milestones →
-  use of funds → risks → IC recommendation → questions → IC Reviewer Notes
-  (own page) → "Prepared by" line.
+  use of funds → risks → [RDI Scheme: round split, project, use of funds,
+  founder questions — RDI applications only] → questions → IC Reviewer Notes
+  (own page) → "Prepared by" line. (The IC recommendation is never rendered.)
 
 Format: navy/blue scheme, Arial (Helvetica in the PDF), US Letter, 0.8"
 margins, "CONFIDENTIAL" header and page numbers on every page, section headers
@@ -322,6 +323,8 @@ def _build_raw_blocks(memo: dict[str, Any]) -> list[tuple]:
             risks.append(_row(r, 2))
     b.append(("table", ["Risk", "Mitigant"], risks, None))
 
+    _rdi_blocks(b, sec, prose)
+
     # memo["recommendation"] is deliberately never rendered.
 
     b.append(("h1", "Questions for the founders"))
@@ -337,6 +340,53 @@ def _build_raw_blocks(memo: dict[str, Any]) -> list[tuple]:
     b.append(("signature", ["Reviewer Name", "Date", "Signature"]))
     b.append(("footer_line", f"Prepared by: {_s(memo.get('prepared_by'))} | {_s(memo.get('generated_at'))}"))
     return b
+
+
+def _rdi_blocks(b: list[tuple], sec: dict, prose) -> None:
+    """The four RDI Scheme sections, each only when the memo has it (RDI applications)."""
+    ask = sec.get("rdi_ask")
+    if isinstance(ask, dict):
+        b.append(("h1", "RDI Scheme: the round"))
+        rows = [_row(r, 3) for r in _l(ask.get("rows"))]
+        if ask.get("total"):
+            rows.append(["Total round", _s(ask.get("total")), ""])
+        b.append(("table", ["Part of the round", "Amount", "Note"], rows,
+                  "total" if ask.get("total") else None))
+        if ask.get("uncovered"):
+            b.append(("lp", "Uncovered", _s(ask.get("uncovered"))))
+        prose(ask.get("note"), "note")
+
+    project = sec.get("rdi_project")
+    if isinstance(project, dict):
+        b.append(("h1", "RDI Scheme: the project"))
+        if project.get("amount_asked"):
+            b.append(("lp", "Amount asked", _s(project.get("amount_asked"))))
+        prose(project.get("findings"), label="Where the project stands")
+        prose(project.get("target"), label="What the project targets")
+        prose(project.get("note"), "note")
+
+    funds = sec.get("rdi_funds")
+    if isinstance(funds, dict):
+        b.append(("h1", "RDI Scheme: use of funds"))
+        frows = []
+        for r in _l(funds.get("rows")):
+            c = dict(zip(_FUND_COLS, _row(r, len(_FUND_COLS)), strict=False))
+            raw = _l(r)[2] if len(_l(r)) > 2 else None
+            frows.append([c["category"], c["amount"], _pct_text(raw), c["items"]])
+        if frows:
+            if funds.get("total"):
+                frows.append(["Total", _s(funds.get("total")), "", ""])
+            b.append(("table", ["Category", "Amount", "%", "Key items"], frows,
+                      "total" if funds.get("total") else None))
+        elif not funds.get("note"):
+            b.append(("p", "The RDI project document gives no split of the funds."))
+        prose(funds.get("note"), "note")
+
+    questions = sec.get("rdi_questions")
+    if isinstance(questions, dict):
+        b.append(("h1", "RDI Scheme: questions for the founders"))
+        qs = [_s(q) for q in _items(questions.get("questions"))]
+        b.append(("numbered", qs) if qs else ("p", "No RDI questions were generated."))
 
 
 # ─── DOCX ───────────────────────────────────────────────────────────────

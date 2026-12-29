@@ -5,6 +5,10 @@ POST /admin/ai-screening/run
   {"limit": 50, "track": "tir"}                  — first N apps
   {"all": true, "track": "tir"}                  — every app of the track
 
+A re-run bypasses the worker's one-run-per-app idempotency and overwrites the
+ai_screening row; for an RDI application (track "sip", rdi_apply Yes) it also
+re-reads the RDI project document and redoes the extraction + flags.
+
 Requires capability `manage_users`.
 """
 from __future__ import annotations

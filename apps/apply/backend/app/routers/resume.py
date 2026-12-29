@@ -1,6 +1,7 @@
 """Resume upload + parse pipeline (Phase 5, Phase 8 rate-limit audit).
 
-Four endpoints:
+Five endpoints:
+  POST /resume/parse-preview           — PUBLIC: parse a PDF, store nothing
   POST /resume/upload                  — upload, store, parse inline
   GET  /resume/me                      — latest resume for caller
   GET  /resume/{resume_id}             — specific resume (owner only)
@@ -11,6 +12,7 @@ Rate limits (per-user, via utils/rate_limit.per_user_rate_limit):
   GET  /me                         30/min/user
   GET  /{resume_id}                30/min/user
   POST /me/apply-to-application    10/hour/user
+  POST /parse-preview              settings.resume_preview_per_hour per client IP
 
 Parsing is inline on upload. At ~1000 apps over 4 months, an SQS+worker split
 would be over-engineering. If volume changes, pull the `_parse_inline` call
@@ -18,12 +20,14 @@ out and publish a message instead — the rest of this file doesn't care.
 """
 
 import logging
+import re
 import time
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 
+from ..config import settings
 from ..deps import get_current_user, require_track
 from ..models.resume import (
     ApplyToApplicationResult,
@@ -33,7 +37,7 @@ from ..models.resume import (
 from ..services.file_parser import UnsupportedFileType, extract_text
 from ..services.llm_service import LLMParseError, OpenRouterClient
 from ..supabase_client import get_admin_client
-from ..utils.rate_limit import per_user_rate_limit
+from ..utils.rate_limit import check_and_record, per_user_rate_limit
 
 # Per-user rate-limit dependencies — all keyed on the authed user's id.
 _rl_upload = per_user_rate_limit("resume-upload", 5, 3600)          # 5/hour
@@ -49,6 +53,9 @@ router = APIRouter(
     dependencies=[Depends(require_track("tir"))],
 )
 
+# Anonymous routes (the public wizards parse a CV before an account exists).
+public_router = APIRouter(prefix="/resume", tags=["resume"])
+
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 ALLOWED_MIME_TYPES = {
     "application/pdf",
@@ -61,10 +68,87 @@ MIME_TO_EXT = {
     "application/msword": "doc",
 }
 
+PREVIEW_MAX_BYTES = 5 * 1024 * 1024
+_PREVIEW_WINDOW_S = 3600
+
 # Skip parsing if the request has already burned most of a 30s Lambda budget.
 # Once Phase 9 adds a background worker, flip to always-enqueue; for now a
 # skip leaves parse_status='pending' with nothing to retry.
 PARSE_BUDGET_SECONDS = 22.0
+
+
+_GITHUB_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", re.I)
+
+# Wizard degree options (design), highest first, with the tokens that map to each.
+_DEGREE_TOKENS: list[tuple[str, tuple[str, ...]]] = [
+    ("PhD", ("phd", "ph.d", "doctor", "d.phil")),
+    ("Master's degree", ("master", "msc", "m.s", "m.tech", "mtech", "mba", "m.e.", "m.a.",
+                         "post-graduate", "postgraduate")),
+    ("Bachelor's degree", ("bachelor", "b.tech", "btech", "bsc", "b.sc", "b.e.", "b.a.",
+                           "b.com", "undergrad")),
+]
+
+
+def _highest_degree(education: Any) -> str | None:
+    """Highest wizard degree option across every education entry."""
+    best: int | None = None
+    for e in education if isinstance(education, list) else []:
+        if not isinstance(e, dict):
+            continue
+        text = f"{e.get('degree') or ''} {e.get('field') or ''}".lower().strip()
+        if not text:
+            continue
+        rank = next((i for i, (_, toks) in enumerate(_DEGREE_TOKENS) if any(t in text for t in toks)),
+                    len(_DEGREE_TOKENS))
+        best = rank if best is None else min(best, rank)
+    if best is None:
+        return None
+    return _DEGREE_TOKENS[best][0] if best < len(_DEGREE_TOKENS) else "Self-taught / Other"
+
+
+def _preview_fields(parsed: dict[str, Any], text: str) -> dict[str, Any]:
+    """The LLM keys plus the wizard prefill keys (org, degree, github_url)."""
+    work = parsed.get("work_experience")
+    latest = work[0] if isinstance(work, list) and work and isinstance(work[0], dict) else {}
+    github = _GITHUB_RE.search(text)
+    return {
+        **parsed,
+        "org": latest.get("company") or parsed.get("location"),
+        "degree": _highest_degree(parsed.get("education")),
+        "github_url": parsed.get("github_url") or (github.group(0) if github else None),
+    }
+
+
+@public_router.post("/parse-preview")
+async def parse_preview(request: Request, file: UploadFile = File(...)):
+    """Parse a CV (PDF ≤ 5 MiB) for the public wizards' prefill. No auth,
+    nothing stored. Every attempt counts against the caller IP's hourly quota
+    (each parse is an LLM call)."""
+    ip = request.client.host if request.client else "unknown"
+    check_and_record("resume-preview", ip, settings.resume_preview_per_hour, _PREVIEW_WINDOW_S)
+
+    if (file.content_type or "").lower() != "application/pdf":
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Upload your CV as a PDF.")
+    file_bytes = await file.read(PREVIEW_MAX_BYTES + 1)
+    if not file_bytes:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Empty file.")
+    if len(file_bytes) > PREVIEW_MAX_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File exceeds 5 MiB.")
+    if not file_bytes.startswith(b"%PDF"):
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="That file is not a PDF.")
+
+    try:
+        text = extract_text(file_bytes, "application/pdf")
+    except (UnsupportedFileType, ValueError) as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=f"Could not read this PDF: {exc}") from exc
+    try:
+        parsed = await OpenRouterClient().parse_resume(text)
+    except LLMParseError as exc:
+        log.warning("resume.parse_preview llm failed", extra={"err": str(exc)})
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY,
+                            detail="Could not parse this CV right now. Please fill the form in.") from exc
+    return {"parsed": _preview_fields(parsed, text)}
 
 
 @router.post(

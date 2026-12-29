@@ -143,11 +143,24 @@ def test_inputs_kind_check_allows_every_pipeline_kind():
 
     from app.services.vip_memo_gen import inputs
 
-    sql = (MIGRATIONS / "047_vip_memos.sql").read_text()
-    m = re.search(r"kind\s+text not null check \(kind in \(([^)]*)\)\)", sql)
+    # 051 widened the 047 check (adds 'rdi_project').
+    sql = (MIGRATIONS / "051_vip_memo_rdi.sql").read_text()
+    m = re.search(r"vip_memo_inputs_kind_check\s+check \(kind in \(([^)]*)\)\)", sql)
     allowed = set(re.findall(r"'([a-z_]+)'", m.group(1)))
     emitted = set(inputs._FIELD_KIND.values()) | {"cv", "template", "field"}
     assert emitted <= allowed
+    assert "rdi_project" in allowed
+
+
+def test_section_key_check_allows_every_memo_section():
+    import re
+
+    from app.services.vip_memo_gen.schema import RDI_SECTION_KEYS
+
+    sql = (MIGRATIONS / "051_vip_memo_rdi.sql").read_text()
+    m = re.search(r"vip_memo_sections_section_key_check\s+check \(section_key in\s*\(([^)]*)\)\)", sql)
+    allowed = set(re.findall(r"'([a-z_]+)'", m.group(1)))
+    assert allowed == set(SECTION_KEYS) | set(RDI_SECTION_KEYS)
 
 
 def test_prod_apply_body_matches_migration_and_runs_ok_is_nullable():
