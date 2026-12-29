@@ -5,3 +5,9 @@
 
 alter table public.vendors
   add column if not exists extra jsonb not null default '{}'::jsonb;
+
+-- The sign-up wizard doesn't ask for the legal form; the API treats it as optional.
+alter table public.vendors
+  alter column entity_type drop not null;
+
+notify pgrst, 'reload schema';
