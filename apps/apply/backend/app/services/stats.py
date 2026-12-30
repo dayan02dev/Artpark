@@ -315,6 +315,15 @@ def fetch_app_status_rows(year: int | None = None) -> list[dict]:
     return out
 
 
+def app_keys_for_year(year: int | None) -> set[tuple[str, str]] | None:
+    """``(native track, id)`` of every application in cohort ``year`` (drafts
+    included), for scoping child rows (reviews, assignments, IC documents,
+    audit entries) to a year. None = no year filter."""
+    if year is None:
+        return None
+    return {(r["track"], r["id"]) for r in fetch_app_status_rows(year)}
+
+
 def fetch_decision_rows() -> list[dict]:
     """All admin_decisions rows (paginated)."""
     try:

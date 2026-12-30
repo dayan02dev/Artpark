@@ -45,7 +45,7 @@ from fastapi import status as http_status
 
 from ..deps import get_current_user
 from ..rbac import require_capability
-from ..services import decision_email, staff_exclusions
+from ..services import cohorts, decision_email, staff_exclusions, stats
 from ..services.audit import actor_role_of, write_audit
 from ..supabase_client import get_admin_client
 
@@ -222,8 +222,10 @@ def _public_doc(row: dict | None) -> dict | None:
 
 
 @router.get("", dependencies=[Depends(require_capability("manage_ic_documents"))])
-async def list_ic_documents(track: str | None = Query(default=None)) -> dict[str, Any]:
-    """Every current IC document, optionally narrowed to one track.
+async def list_ic_documents(track: str | None = Query(default=None),
+                            year: int | None = Query(default=None)) -> dict[str, Any]:
+    """Every current IC document of one cohort year's apps (default: open
+    cohort, else the latest), optionally narrowed to one track.
 
     A DB failure is a 503 (the screen shows an error state) rather than a
     misleading empty list.
@@ -241,6 +243,10 @@ async def list_ic_documents(track: str | None = Query(default=None)) -> dict[str
     rows = [r for r in staff_exclusions.visible(rows, key="application_id")
             if r.get("superseded_at") is None
             and (not track or r.get("application_track") == track)]
+    year_keys = stats.app_keys_for_year(cohorts.resolve_year(year)) if rows else None
+    if year_keys is not None:
+        rows = [r for r in rows
+                if (r.get("application_track"), r.get("application_id")) in year_keys]
     return {"documents": [_public_doc(r) for r in rows]}
 
 

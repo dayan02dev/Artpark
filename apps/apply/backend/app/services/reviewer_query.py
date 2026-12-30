@@ -399,8 +399,10 @@ def _weighted_overall(review: dict) -> float | None:
 
 def fetch_completed_reviews(
     reviewer_user_id: str, track: str = "all", page: int = 1, page_size: int = 20,
+    year: int | None = None,
 ) -> dict:
-    """Return the reviewer's locked reviews, paginated, with app context."""
+    """Return the reviewer's locked reviews, paginated, with app context.
+    ``year`` keeps only reviews of that cohort year's apps (None = every year)."""
     sb = get_admin_client()
     try:
         rows = (
@@ -433,6 +435,10 @@ def fetch_completed_reviews(
         if track != "all" and r.get("application_track") != track:
             continue
         locked_mine.append(r)
+    if year is not None and locked_mine:
+        year_keys = stats.app_keys_for_year(year)
+        locked_mine = [r for r in locked_mine
+                       if (r.get("application_track"), r.get("application_id")) in year_keys]
 
     # Sort by submitted_at DESC
     locked_mine.sort(key=lambda x: x.get("submitted_at") or "", reverse=True)

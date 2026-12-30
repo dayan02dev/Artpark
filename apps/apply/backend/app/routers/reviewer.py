@@ -1095,8 +1095,10 @@ async def list_reviews(
     track: Literal["tir", "sip", "all"] = Query("all"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    year: int | None = Query(None),
     user: dict = Depends(get_current_user),
 ) -> dict:
+    """The caller's locked reviews of one cohort year (default: as /queue)."""
     if not mine:
         raise HTTPException(
             status_code=http_status.HTTP_400_BAD_REQUEST,
@@ -1111,6 +1113,7 @@ async def list_reviews(
         )
     return reviewer_query.fetch_completed_reviews(
         user["user_id"], track=track, page=page, page_size=page_size,
+        year=_reviewer_year(user["user_id"], year),
     )
 
 

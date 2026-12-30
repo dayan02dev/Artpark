@@ -404,3 +404,87 @@ def test_applicant_feedback_stored_on_decision(db, monkeypatch):
                               rationale="later", decided_by="a", applicant_feedback="  ")
     row = next(d for d in db.tables["admin_decisions"] if d["application_id"] == "s27n")
     assert "applicant_feedback" not in row
+
+
+# ─── Year-scoped child lists (IC documents, jury, calibration, audit) ────
+
+
+def test_ic_documents_scoped_to_year(db, monkeypatch):
+    from app.routers import ic_documents
+    monkeypatch.setattr(ic_documents, "get_admin_client", lambda: db)
+    db.tables["ic_documents"] = [
+        {"id": "ic26", "application_id": "s26", "application_track": "sip",
+         "superseded_at": None},
+        {"id": "ic27", "application_id": "s27r", "application_track": "sip",
+         "superseded_at": None},
+    ]
+    c = _as(["admin"])
+    assert _ids(c.get("/admin/platform/ic-documents").json()["documents"]) == ["ic27"]
+    assert _ids(c.get("/admin/platform/ic-documents?year=2026").json()["documents"]) == ["ic26"]
+
+
+def test_jury_roster_and_juror_apps_scoped_to_year(db):
+    db.tables["user_roles"] = [{"user_id": "j1", "role": "jury"}]
+    db.tables["jury_assignments"] = [
+        {"id": "ja1", "juror_user_id": "j1", "application_id": "s26", "application_track": "sip"},
+        {"id": "ja2", "juror_user_id": "j1", "application_id": "t27", "application_track": "tir"},
+        {"id": "ja3", "juror_user_id": "j1", "application_id": "s27r", "application_track": "sip"},
+    ]
+    db.tables["jury_selections"] = [
+        {"id": "js1", "juror_user_id": "j1", "application_id": "s26", "application_track": "sip",
+         "submitted_at": "2026-06-01"},
+    ]
+    c = _as(["admin"])
+    (j,) = c.get("/admin/platform/jurors").json()["jurors"]
+    assert (j["assigned"], j["picksSubmitted"]) == (2, 0)
+    (j,) = c.get("/admin/platform/jurors?year=2026").json()["jurors"]
+    assert (j["assigned"], j["picksSubmitted"]) == (1, 1)
+
+    assert _ids(c.get("/admin/platform/jurors/j1/applications").json()["applications"]) == [
+        "s27r", "t27"]
+    old = c.get("/admin/platform/jurors/j1/applications?year=2026").json()["applications"]
+    assert [(a["id"], a["picked"]) for a in old] == [("s26", True)]
+
+
+def test_reviewer_calibration_scoped_to_year(db):
+    db.tables["user_roles"] = [{"user_id": "rv1", "role": "reviewer"}]
+    # A second 2027 review so the two years differ in count.
+    db.tables["reviews"].append({"id": "r3", "application_id": "s27r", "application_track": "sip",
+                                 "reviewer_user_id": "rv1", "submitted_at": "2027-04-11"})
+    c = _as(["admin"])
+    (rv,) = c.get("/admin/platform/analytics/reviewer-calibration").json()["reviewers"]
+    assert rv["n_reviews"] == 2
+    (rv,) = c.get("/admin/platform/analytics/reviewer-calibration?year=2026").json()["reviewers"]
+    assert rv["n_reviews"] == 1
+
+
+def test_audit_log_year_scopes_application_entries_only(db):
+    db.tables["audit_log_v2"] = [
+        {"id": "a1", "created_at": "2026-05-01", "action_type": "decision",
+         "target_table": "sip_applications", "target_id": "s26"},
+        {"id": "a2", "created_at": "2027-05-01", "action_type": "decision",
+         "target_table": "tir_applications", "target_id": "t27"},
+        {"id": "a3", "created_at": "2027-05-02", "action_type": "role_grant",
+         "target_table": "user_roles", "target_id": "u9"},
+    ]
+    db.tables["application_status_log"] = [
+        {"id": "l1", "changed_at": "2026-05-03", "application_id": "t26",
+         "application_track": "tir", "from_status": "submitted", "to_status": "under_review"},
+        {"id": "l2", "changed_at": "2027-05-03", "application_id": "s27n",
+         "application_track": "sip", "from_status": "submitted", "to_status": "under_review"},
+    ]
+    c = _as(["admin"])
+    targets = lambda q: sorted(e["target"] for e in c.get(f"/admin/platform/audit-log{q}").json()["entries"])  # noqa: E731
+    assert targets("") == ["sip_applications:s27n", "tir_applications:t27", "user_roles:u9"]
+    assert targets("?year=2026") == [
+        "sip_applications:s26", "tir_applications:t26", "user_roles:u9"]
+
+
+def test_reviewer_completed_reviews_by_year(db):
+    for r in db.tables["reviews"]:
+        r["locked_at"] = "2025-01-01T00:00:00Z"  # locked = lock time has passed
+    c = _as(["reviewer"], uid="rv1")
+    got = c.get("/reviewer/reviews?mine=true&locked=true").json()
+    assert [r["application_id"] for r in got["reviews"]] == ["t27"]
+    got = c.get("/reviewer/reviews?mine=true&locked=true&year=2026").json()
+    assert [r["application_id"] for r in got["reviews"]] == ["t26"]

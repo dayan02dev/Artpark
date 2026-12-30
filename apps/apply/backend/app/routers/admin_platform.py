@@ -422,6 +422,7 @@ async def get_audit_log(
     action: str | None = None,
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
+    year: int | None = None,
     format: str = "json",
     user: dict = Depends(get_current_user),
 ):
@@ -429,13 +430,16 @@ async def get_audit_log(
 
     Returns JSON {entries: [...]} by default; format=csv returns text/csv.
     Each entry has keys: ts, actor, action, target, detail.
-    Filters: actor (substring), action (eq/prefix), from (ts >=), to (ts <=).
+    Filters: actor (substring), action (eq/prefix), from (ts >=), to (ts <=),
+    year (entries about an application: that cohort year's apps only; default:
+    open cohort, else the latest).
     """
     entries = admin_query.fetch_audit({
         "actor":  actor,
         "action": action,
         "from":   from_,
         "to":     to,
+        "year":   cohorts.resolve_year(year),
     })
 
     if format == "csv":
@@ -1262,13 +1266,14 @@ async def delete_reviewer(
     "/analytics/reviewer-calibration",
     dependencies=[Depends(require_capability("view_stats"))],
 )
-async def get_reviewer_calibration() -> dict[str, Any]:
+async def get_reviewer_calibration(year: int | None = None) -> dict[str, Any]:
     """Per-reviewer calibration analytics: n_reviews, avg_score, avg_variance_vs_ai.
 
     Gated by `view_stats` (leadership + admin). Bulk-fetches reviewers,
     submitted reviews, and ai_screening rows without per-reviewer N+1 loops.
+    Reviews of one cohort year only (default: open cohort, else the latest).
     """
-    return admin_query.fetch_calibration()
+    return admin_query.fetch_calibration(cohorts.resolve_year(year))
 
 
 @router.get(
@@ -1399,18 +1404,18 @@ class JurorProfileBody(BaseModel):
     "/jurors",
     dependencies=[Depends(require_capability("manage_jury_roster"))],
 )
-async def list_jurors() -> dict[str, Any]:
-    """Jury roster (pick-based workload) plus outstanding invites."""
-    return admin_query.fetch_jury_roster()
+async def list_jurors(year: int | None = None) -> dict[str, Any]:
+    """Jury roster (pick-based workload for one cohort year) plus outstanding invites."""
+    return admin_query.fetch_jury_roster(cohorts.resolve_year(year))
 
 
 @router.get(
     "/jurors/{user_id}/applications",
     dependencies=[Depends(require_capability("manage_jury_roster"))],
 )
-async def list_juror_applications(user_id: str) -> dict[str, Any]:
-    """Applications assigned to one juror (Manage Applications drawer)."""
-    return admin_query.fetch_juror_applications(user_id)
+async def list_juror_applications(user_id: str, year: int | None = None) -> dict[str, Any]:
+    """Applications assigned to one juror (Manage Applications drawer), one cohort year."""
+    return admin_query.fetch_juror_applications(user_id, cohorts.resolve_year(year))
 
 
 @router.patch(

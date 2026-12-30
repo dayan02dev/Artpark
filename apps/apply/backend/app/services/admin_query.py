@@ -1203,17 +1203,19 @@ def _jury_user_ids() -> list[str]:
     return sorted({r["user_id"] for r in rows if r.get("role") == "jury"})
 
 
-def fetch_jury_roster() -> dict[str, Any]:
+def fetch_jury_roster(year: int | None = None) -> dict[str, Any]:
     """Jury roster (pick-based) plus outstanding invites.
 
     Returns ``{"jurors": [...], "pending_invites": [...]}``. Each juror row:
     ``{user_id, name, email, weight, domains, linkedin_url, enrichmentStatus,
     matchedAt, assigned, picks("n / 3"), picksSubmitted, lastActivity, invite}``.
     ``pending_invites`` lists invited-but-not-answered rows only (accepted +
-    declined excluded).
+    declined excluded). ``year`` counts only assignments / picks on that cohort
+    year's apps (None = every year); every juror is listed either way.
     """
     sb = get_admin_client()
     juror_ids = _jury_user_ids()
+    year_keys = stats.app_keys_for_year(year) if juror_ids else None
 
     profiles = (
         {p["id"]: p for p in _fetch_all(
@@ -1231,6 +1233,9 @@ def fetch_jury_roster() -> dict[str, Any]:
     selections = staff_exclusions.visible(
         _fetch_all(lambda: sb.table("jury_selections").select("*")) if juror_ids else [],
         key="application_id")
+    if year_keys is not None:
+        assignments = [a for a in assignments if _row_key(a) in year_keys]
+        selections = [s for s in selections if _row_key(s) in year_keys]
     invites = _fetch_all(lambda: sb.table("jury_invites").select("*"))
     invite_by_id = {i["id"]: i for i in invites if i.get("id") is not None}
 
@@ -1266,7 +1271,13 @@ def fetch_jury_roster() -> dict[str, Any]:
     return {"jurors": out, "pending_invites": pending}
 
 
-def fetch_juror_applications(user_id: str) -> dict[str, Any]:
+def _row_key(row: dict[str, Any]) -> tuple[Any, Any]:
+    """``(native track, application_id)`` of a child row (assignment, pick,
+    review, IC document, status-log entry)."""
+    return (row.get("application_track"), row.get("application_id"))
+
+
+def fetch_juror_applications(user_id: str, year: int | None = None) -> dict[str, Any]:
     """Applications assigned to one juror, enriched for the admin drawer.
 
     Ported from the reviewer analog with two v2 edits: there is no active/
@@ -1274,6 +1285,7 @@ def fetch_juror_applications(user_id: str) -> dict[str, Any]:
     active), and ``reviewStatus`` becomes ``picked`` (a bool resolved from
     ``jury_selections``). Returns ``{"applications": [...]}`` with each row
     ``{id, track, project, industry, status, batch, picked, assignment_id}``.
+    ``year`` keeps only that cohort year's apps (None = every year).
     """
     sb = get_admin_client()
     try:
@@ -1286,6 +1298,9 @@ def fetch_juror_applications(user_id: str) -> dict[str, Any]:
 
     active = [a for a in staff_exclusions.visible(rows, key="application_id")
               if a.get("juror_user_id") == user_id]
+    if active and year is not None:
+        year_keys = stats.app_keys_for_year(year)
+        active = [a for a in active if _row_key(a) in year_keys]
     pairs = [(a["application_track"], a["application_id"]) for a in active]
     if not pairs:
         return {"applications": []}
@@ -1440,8 +1455,10 @@ def _fetch_jury_v2_metrics(
 # ─── Task 13: Reviewer-calibration analytics ────────────────────────────
 
 
-def fetch_calibration() -> dict[str, Any]:
+def fetch_calibration(year: int | None = None) -> dict[str, Any]:
     """Per-reviewer calibration metrics: n_reviews, avg_score, avg_variance_vs_ai.
+
+    ``year`` counts only reviews of that cohort year's apps (None = every year).
 
     Bulk-fetches all reviewers, their submitted reviews, and ai_screening rows
     in three queries (no per-reviewer N+1). Returns:
@@ -1476,12 +1493,15 @@ def fetch_calibration() -> dict[str, Any]:
             return []
 
     profiles = {p["id"]: p for p in _fetch("profiles") if p.get("id") in id_set}
+    year_keys = stats.app_keys_for_year(year)
 
     # Submitted reviews grouped per reviewer.
     reviews_by_rev: dict[str, list[dict]] = {rid: [] for rid in reviewer_ids}
     reviewed_keys: set[tuple[str, str]] = set()
     for r in staff_exclusions.visible(_fetch("reviews"), key="application_id"):
         rid = r.get("reviewer_user_id")
+        if year_keys is not None and _row_key(r) not in year_keys:
+            continue
         if rid in id_set and r.get("submitted_at"):
             reviews_by_rev[rid].append(r)
             reviewed_keys.add((r.get("application_id"), r.get("application_track")))
@@ -1527,6 +1547,10 @@ def fetch_calibration() -> dict[str, Any]:
 # ─── Task 12: Audit log ─────────────────────────────────────────────────
 
 
+# Audit target tables that ARE an application → its native track.
+_APP_TABLE_TRACK = {applications_query.track_table(t): t for t in stats.TRACKS}
+
+
 def fetch_audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
     """Fetch and merge audit_log_v2 + application_status_log into a common shape.
 
@@ -1537,8 +1561,13 @@ def fetch_audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
         action  — eq match (also matches status rows where action starts with value)
         from    — ts >= from
         to      — ts <= to
+        year    — entries about an application (status changes, decisions,
+                  track moves) only for that cohort year's apps; entries about
+                  anything else (users, roles, batches…) are not year-bound
+                  and always pass
     """
     sb = get_admin_client()
+    year_keys = stats.app_keys_for_year(filters.get("year"))
 
     # Fetch audit_log_v2
     try:
@@ -1559,6 +1588,9 @@ def fetch_audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
     for row in v2_rows:
         target_table = row.get("target_table") or ""
         target_id = row.get("target_id") or ""
+        if year_keys is not None and target_id and target_table in _APP_TABLE_TRACK \
+                and (_APP_TABLE_TRACK[target_table], target_id) not in year_keys:
+            continue
         target = f"{target_table}:{target_id}" if target_id else target_table
         # Summarise detail from after/before/reason
         after = row.get("after")
@@ -1581,6 +1613,8 @@ def fetch_audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
         })
 
     for row in sl_rows:
+        if year_keys is not None and _row_key(row) not in year_keys:
+            continue
         from_status = row.get("from_status") or ""
         to_status = row.get("to_status") or ""
         track = row.get("application_track") or ""
